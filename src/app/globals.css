@@ -1090,20 +1090,24 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .financial-report-side { min-width: 0; }
 .financial-report-side-inner { min-width: 0; }
 .financial-report-side-heading { margin: 0; padding: 12px 14px; border: 1px solid #111; background: #20b8b3; color: #111; font-size: 18px; font-weight: 800; text-align: center; }
-.financial-report-column-head { display: grid; grid-template-columns: minmax(120px, 1.5fr) repeat(4, minmax(54px, .65fr)) 30px; gap: 5px; padding: 9px 5px 5px; color: #26342b; font-size: 12px; font-weight: 700; }
-.financial-report-section { min-width: 0; margin: 0 0 14px; padding: 10px 8px 12px; border: 1px solid #26342b; }
+.financial-report-column-head, .financial-report-input-row { display: grid; grid-template-columns: minmax(125px, 1.8fr) minmax(54px, .72fr) minmax(54px, .72fr) minmax(92px, 1.2fr) minmax(44px, .55fr) 34px; gap: 6px; }
+.financial-report-column-head { margin: 0 10px; padding: 10px 0 7px; color: #26342b; font-size: 13px; font-weight: 700; }
+.financial-report-column-head span { min-width: 0; align-self: end; }
+.financial-report-section { min-width: 0; margin: 0 0 14px; padding: 12px 10px 14px; border: 1px solid #26342b; }
 .financial-report-section legend { max-width: 100%; padding: 0 5px; color: #17251c; font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
-.financial-report-input-row { display: grid; grid-template-columns: minmax(120px, 1.5fr) repeat(4, minmax(54px, .65fr)) 30px; gap: 5px; align-items: end; margin: 0 0 7px; }
+.financial-report-input-row { align-items: end; margin: 0 0 8px; }
 .financial-report-input-row label { display: block; min-width: 0; }
 .financial-report-input-row label > span { display: none; }
-.financial-report-input-row input { width: 100%; min-width: 0; height: 38px; padding: 6px; border: 1px solid #87948a; border-radius: 5px; background: #fff; color: #111; font-size: 14px; }
+.financial-report-input-row input { width: 100%; min-width: 0; height: 42px; padding: 7px 8px; border: 1px solid #87948a; border-radius: 6px; background: #fff; color: #111; font-size: 15px; }
 .financial-report-input-row input[readonly] { background: #eef4f0; color: #183b2b; font-weight: 700; cursor: default; }
 .financial-report-input-row input:focus-visible { outline: 2px solid #009e60; outline-offset: 1px; }
 .financial-report-label-cell input { text-align: left; }
 .financial-report-input-row input:not([type="text"]) { text-align: right; }
-.financial-report-icon-button { display: grid; width: 30px; height: 36px; place-items: center; border: 1px solid #c7cfca; border-radius: 5px; background: #fff; color: #794020; cursor: pointer; }
+.financial-report-input-row.has-negative-value input { border-color: #b42318; background: #fff4f2; }
+.financial-report-input-row.has-negative-value input:focus-visible { outline-color: #b42318; }
+.financial-report-icon-button { display: grid; width: 34px; height: 42px; place-items: center; border: 1px solid #c7cfca; border-radius: 6px; background: #fff; color: #794020; cursor: pointer; }
 .financial-report-add-row { display: inline-flex; min-height: 38px; align-items: center; gap: 6px; margin: 4px 0 11px; }
-.financial-report-subtotal-label { margin: 3px 0 6px; color: #39463d; font-size: 12px; font-weight: 700; }
+.financial-report-subtotal-label { margin: 4px 0 7px; color: #39463d; font-size: 13px; font-weight: 700; }
 .financial-report-grand-total { margin-top: 12px; padding: 11px 8px; border: 1px solid #111; background: #d9f0ec; }
 .financial-report-grand-total > strong { display: block; margin-bottom: 8px; color: #14231a; font-size: 14px; }
 .financial-report-grand-total .financial-report-input-row { margin-bottom: 0; }
@@ -1138,7 +1142,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 @media (max-width: 1000px) {
   .financial-report-dual { grid-template-columns: minmax(0, 1fr); }
   .financial-report-edit-side { overflow-x: auto; }
-  .financial-report-side-inner { min-width: 570px; }
+  .financial-report-side-inner { min-width: 620px; }
   .financial-report-view-side { width: 100%; }
 }
 @media (max-width: 640px) {

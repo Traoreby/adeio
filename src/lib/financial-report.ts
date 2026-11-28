@@ -71,9 +71,11 @@ export function createBlankFinancialReportData(): FinancialReportData {
 }
 
 function amountToMinorUnits(value: string): bigint {
-  if (!/^\d{1,14}(?:\.\d{1,2})?$/.test(value)) return BigInt(0);
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0"));
+  if (!/^-?\d{1,14}(?:\.\d{1,2})?$/.test(value)) return BigInt(0);
+  const negative = value.startsWith("-");
+  const [whole, fraction = ""] = (negative ? value.slice(1) : value).split(".");
+  const amount = BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, "0"));
+  return negative ? -amount : amount;
 }
 
 function formatMinorUnits(value: bigint): string {
@@ -109,7 +111,7 @@ export function calculateFinancialReportData(data: FinancialReportData): Financi
         row.percent = percentageOf(amountToMinorUnits(row.amount), sideTotal);
       });
       section.subtotal = {
-        label: `Sous-total ${section.title}`,
+        label: "SOUS-TOTAL",
         quantity: "",
         unitPrice: "",
         amount: formatMinorUnits(sectionTotals[sectionIndex]),

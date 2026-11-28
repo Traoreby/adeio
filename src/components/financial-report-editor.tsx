@@ -18,12 +18,20 @@ type Props = {
 };
 
 const columns: { key: keyof FinancialReportCell; title: string }[] = [
-  { key: "label", title: "Libellés" },
+  { key: "label", title: "Libellé" },
   { key: "quantity", title: "Qté" },
   { key: "unitPrice", title: "P.U" },
-  { key: "amount", title: "Montant (ROUPÉE / INR ₹)" },
+  { key: "amount", title: "Montant ₹" },
   { key: "percent", title: "%" },
 ];
+
+function hasNegativeEntry(data: FinancialReportData) {
+  return ([data.emplois, data.ressources] as const).some((side) =>
+    side.sections.some((section) => section.rows.some((row) =>
+      [row.quantity, row.unitPrice, row.amount].some((value) => value.trim().startsWith("-")),
+    )),
+  );
+}
 
 export function FinancialReportEditor(props: Props) {
   const [data, setData] = useState(() => calculateFinancialReportData(props.initialData));
@@ -44,20 +52,26 @@ export function FinancialReportEditor(props: Props) {
     next[side].sections[sectionIndex].rows.splice(rowIndex, 1);
     return calculateFinancialReportData(next);
   });
+  const hasNegativeValues = hasNegativeEntry(data);
 
   const renderCell = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number, cell: FinancialReportCell, calculated = false) => (
-    <div className="financial-report-input-row" key={`${side}-${sectionIndex}-${rowIndex}`}>
+    <div className={`financial-report-input-row${!calculated && [cell.quantity, cell.unitPrice, cell.amount].some((value) => value.trim().startsWith("-")) ? " has-negative-value" : ""}`} key={`${side}-${sectionIndex}-${rowIndex}`}>
       {columns.map(({ key, title }) => <label className={key === "label" ? "financial-report-label-cell" : ""} key={key}>
         <span>{title}</span>
         <input
-          aria-label={`${title} — ${cell.label || "ligne"}`}
+          aria-label={`${key === "amount" ? "Montant en roupies indiennes" : title} — ${cell.label || "ligne"}`}
+          title={key === "amount" ? "Montant en roupies indiennes (INR ₹)" : title}
           inputMode={key === "label" ? undefined : "decimal"}
           type={key === "label" ? "text" : "number"}
-          min={key === "percent" ? 0 : undefined}
-          step={key === "percent" ? "0.01" : "any"}
+          min={key === "label" ? undefined : 0}
+          step={key === "label" ? undefined : "0.01"}
           readOnly={calculated || key === "percent"}
           value={cell[key]}
-          onChange={(event) => updateCell(side, sectionIndex, rowIndex, key, event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (key !== "label" && value.startsWith("-")) return;
+            updateCell(side, sectionIndex, rowIndex, key, value);
+          }}
           placeholder={key === "label" ? "Libellé libre" : "—"}
         />
       </label>)}
@@ -85,8 +99,9 @@ export function FinancialReportEditor(props: Props) {
     <input type="hidden" name="period_end" value={props.periodEnd} />
     <input type="hidden" name="report_data" value={JSON.stringify(data)} />
     {props.error && <p role="alert" className="form-error finance-alert">{props.error}</p>}
-    <p className="financial-report-manual-note">Saisissez les montants de chaque ligne. Les sous-totaux, totaux et pourcentages de chaque partie sont calculés automatiquement; les quantités et prix unitaires restent indicatifs. ADEIO ne récupère aucune opération financière depuis les autres modules.</p>
+    <p className="financial-report-manual-note">Saisissez les montants de chaque ligne en INR. Les sous-totaux, totaux et pourcentages de chaque partie sont calculés automatiquement; les quantités et prix unitaires restent indicatifs. Les valeurs négatives sont refusées. ADEIO ne récupère aucune opération financière depuis les autres modules.</p>
+    {hasNegativeValues && <p role="alert" className="form-error finance-alert">Les quantités, prix unitaires et montants doivent être positifs ou égaux à zéro. Corrigez les lignes en rouge avant l’enregistrement.</p>}
     <div className="financial-report-dual">{renderSide("emplois", data.emplois.sections)}{renderSide("ressources", data.ressources.sections)}</div>
-    <div className="financial-report-editor-actions"><FinanceSubmitButton pendingLabel="Enregistrement…" secondary>Enregistrer le brouillon</FinanceSubmitButton><FinanceSubmitButton pendingLabel="Publication…" formAction={props.publishAction}>Publier le rapport</FinanceSubmitButton></div>
+    <div className="financial-report-editor-actions"><FinanceSubmitButton pendingLabel="Enregistrement…" secondary disabled={hasNegativeValues}>Enregistrer le brouillon</FinanceSubmitButton><FinanceSubmitButton pendingLabel="Publication…" formAction={props.publishAction} disabled={hasNegativeValues}>Publier le rapport</FinanceSubmitButton></div>
   </form>;
 }
