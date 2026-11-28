@@ -580,6 +580,18 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .member-archive-list article strong, .member-archive-list article span:not(.status-chip) { display: block; }
 .member-archive-list article strong { font-size: 14px; }
 .member-archive-list article span:not(.status-chip) { margin-top: 4px; color: #536157; font-size: 12px; }
+.official-document-list { display: grid; gap: 14px; margin-top: 22px; }
+.official-document-card { display: flex; align-items: center; gap: 16px; }
+.official-document-icon { display: grid; width: 48px; height: 48px; flex: 0 0 auto; place-items: center; border-radius: 14px; background: #edf6ef; color: var(--adeio-green-text); }
+.official-document-copy { min-width: 0; flex: 1; }
+.official-document-copy .eyebrow { display: inline-block; font-size: 12px; }
+.official-document-copy h2 { margin: 5px 0; overflow-wrap: anywhere; }
+.official-document-copy p { margin: 4px 0; overflow-wrap: anywhere; }
+.official-document-copy small { display: block; margin-top: 7px; color: #536157; font-size: 14px; }
+.official-document-link { flex: 0 0 auto; }
+.official-document-unavailable { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; color: #536157; font-size: 14px; }
+.official-document-security { display: flex; align-items: center; gap: 8px; margin-top: 20px; color: #536157; font-size: 14px; line-height: 1.6; }
+.official-document-security svg { flex: 0 0 auto; color: var(--adeio-green-text); }
 .member-profile-container { max-width: 900px; }
 .member-profile-card { padding: 30px; border: 1px solid #e2e9e2; border-radius: 22px; background: #fff; box-shadow: 0 14px 38px rgba(31,63,40,.055); }
 .member-profile-avatar { width: 100px; height: 100px; margin-bottom: 20px; }
@@ -759,6 +771,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   .member-search-form .year-filter-label { align-items: flex-start; flex-direction: column; }
   .member-search-form .year-filter-label input { width: 100%; }
   .member-search-form .admin-submit { justify-content: center; }
+  .official-document-card { align-items: flex-start; flex-wrap: wrap; }
+  .official-document-copy { flex-basis: calc(100% - 64px); }
+  .official-document-link { width: 100%; }
   .member-profile-card { padding: 22px; }
   .member-profile-details { grid-template-columns: 1fr; }
   .member-period-list > div { align-items: flex-start; flex-direction: column; }
