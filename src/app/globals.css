@@ -836,7 +836,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .contribution-ledger td strong { display: block; }
 .contribution-ledger td small { display: block; margin-top: 3px; color: #526157; }
 .contribution-detail-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; }
-.contribution-detail-heading .eyebrow { margin-top: 14px; }
+.contribution-detail-heading > div:first-child { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 10px; }
+.contribution-detail-heading > div:first-child > .text-link { white-space: nowrap; }
+.contribution-detail-heading .eyebrow { margin-top: 0; }
 .contribution-detail-heading h1 { margin-bottom: 4px; }
 .contribution-year-select { display: flex; align-items: end; gap: 8px; }
 .contribution-year-select label { display: grid; gap: 5px; color: #26352b; font-size: 13px; font-weight: 700; }
