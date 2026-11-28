@@ -18,9 +18,9 @@ function pdfInr(amount: number) {
 export async function GET(request: NextRequest) {
   const { supabase, user, roles } = await getSignedInUser();
   if (!supabase || !user) return NextResponse.json({ error: "Connexion requise." }, { status: 401 });
-  const finance = roles.some((role) => ["treasurer", "auditor", "super_admin"].includes(role));
-  if (!roles.includes("member") && !finance) return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
-  if (finance && !await hasRequiredMfa(supabase, user.id)) return NextResponse.json({ error: "Authentification renforcée requise." }, { status: 403 });
+  const operationsManager = roles.some((role) => role === "treasurer" || role === "super_admin");
+  if (!operationsManager) return NextResponse.json({ error: "Accès réservé au Trésorier et au Super Admin." }, { status: 403 });
+  if (!await hasRequiredMfa(supabase, user.id)) return NextResponse.json({ error: "Authentification renforcée requise." }, { status: 403 });
   const params = request.nextUrl.searchParams;
   const format = params.get("format") === "pdf" ? "pdf" : "csv";
   const start = /^\d{4}-\d{2}-\d{2}$/.test(params.get("de") ?? "") ? params.get("de")! : "";

@@ -32,7 +32,7 @@ const financeItems = [
 export function ActiveSidebarNav({ kind, roles }: { kind: "admin" | "finance"; roles: AppRole[] }) {
   const pathname = usePathname();
   const items = kind === "finance"
-    ? financeItems
+    ? financeItems.filter((item) => item.href !== "/gestion-financiere/operations" || roles.some((role) => role === "treasurer" || role === "super_admin"))
     : adminItems.filter((item) => (!item.superOnly || roles.includes("super_admin")) && (!item.financeOnly || roles.some((role) => ["treasurer", "auditor", "super_admin"].includes(role))));
   const visibleItems = kind === "admin" && roles.includes("super_admin")
     ? [...items, { href: "/admin/parametres", label: "Paramètres", icon: Settings2, superOnly: true }]

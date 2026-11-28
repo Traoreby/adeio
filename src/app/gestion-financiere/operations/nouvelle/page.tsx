@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ArrowLeft, FilePlus2 } from "lucide-react";
 import { getSignedInUser } from "@/lib/auth";
 import { createFinancialTransactionAction } from "@/app/gestion-financiere/actions";
@@ -8,8 +9,9 @@ import { FinancialAttachmentInput } from "@/components/financial-attachment-inpu
 type Props = { searchParams: Promise<{ erreur?: string }> };
 
 export default async function NewFinancialTransactionPage({ searchParams }: Props) {
-  const [{ supabase }, params] = await Promise.all([getSignedInUser(), searchParams]);
+  const [{ supabase, roles }, params] = await Promise.all([getSignedInUser(), searchParams]);
   if (!supabase) return null;
+  if (!roles.some((role) => role === "treasurer" || role === "super_admin")) redirect("/gestion-financiere?erreur=acces-refuse");
   const [{ data: categories }, { data: recentTransactions }, { data: receiptSetting }] = await Promise.all([
     supabase.from("transaction_categories").select("id,name,direction").eq("is_active", true).order("direction").order("name"),
     supabase.from("financial_transactions").select("id,occurred_on,direction,label,amount_inr,currency_code").eq("currency_code", "INR").eq("is_published", true).order("occurred_on", { ascending: false }).limit(100),
@@ -37,7 +39,7 @@ export default async function NewFinancialTransactionPage({ searchParams }: Prop
       <div className="admin-form-grid"><div><label htmlFor="amount_inr">Montant (INR ₹)</label><input id="amount_inr" name="amount_inr" type="number" min="1" max="1000000000000" step="1" required inputMode="numeric" placeholder="Ex. 5000" /></div><div><label htmlFor="payment_method">Moyen de paiement</label><select id="payment_method" name="payment_method" required defaultValue="cash"><option value="cash">Espèces</option><option value="mobile_money">Mobile money</option><option value="bank_transfer">Virement</option><option value="other">Autre</option></select></div></div>
       <div><label htmlFor="correction_of">Écriture corrigée (facultatif)</label><select id="correction_of" name="correction_of" defaultValue=""><option value="">Aucune, écriture normale</option>{recentTransactions?.map((transaction) => <option key={transaction.id} value={transaction.id}>{transaction.occurred_on} · {transaction.direction === "income" ? "Recette" : "Dépense"} · {transaction.label} · ₹{Number(transaction.amount_inr ?? 0).toLocaleString("en-IN")}</option>)}</select><small>Pour rectifier une opération publiée, choisissez l’écriture d’origine et saisissez le sens opposé.</small></div>
       <div><label htmlFor="attachment">Justificatif</label><FinancialAttachmentInput requiredAboveInr={receiptThreshold} /></div>
-      <div className="admin-banner">Après validation, l’écriture sera immédiatement visible aux membres. Les corrections et annulations se font par une nouvelle écriture tracée.</div>
+      <div className="admin-banner">Après validation, l’écriture est enregistrée dans le journal comptable réservé au Trésorier et au Super Admin. Les corrections et annulations se font par une nouvelle écriture tracée.</div>
       <FinanceSubmitButton pendingLabel="Publication…">Publier l’opération</FinanceSubmitButton>
     </form></div>
   </>;

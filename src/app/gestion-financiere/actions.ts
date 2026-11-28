@@ -19,6 +19,14 @@ async function requireFinanceUser(path: string) {
   return { supabase, user, roles };
 }
 
+async function requireOperationsManager(path: string) {
+  const access = await requireFinanceUser(path);
+  if (!access.roles.some((role) => role === "treasurer" || role === "super_admin")) {
+    redirect("/gestion-financiere?erreur=acces-refuse");
+  }
+  return access;
+}
+
 function value(formData: FormData, key: string) {
   const field = formData.get(key);
   return typeof field === "string" ? field.trim() : "";
@@ -45,7 +53,7 @@ async function allowedUpload(file: FormDataEntryValue | null, types: string[]) {
 
 export async function createFinancialTransactionAction(formData: FormData) {
   const path = "/gestion-financiere/operations/nouvelle";
-  const { supabase, user } = await requireFinanceUser(path);
+  const { supabase, user } = await requireOperationsManager(path);
   const parsed = z.object({
     occurredOn: z.string().date(),
     direction: z.enum(["income", "expense"]),
@@ -234,7 +242,15 @@ export async function recordContributionPaymentAction(formData: FormData) {
     p_allocations: parsed.data.allocations,
     p_note: parsed.data.note || null,
   });
-  if (error) redirect(`${path}?annee=${parsed.data.financialYear}&erreur=${error.code === "23514" ? "repartition-invalide" : "paiement-impossible"}`);
+  if (error) {
+    const errorKey = error.code === "23514" ? "repartition-invalide"
+      : error.code === "42501" ? "paiement-acces-refuse"
+        : error.code === "P0002" ? "paiement-membre-introuvable"
+          : error.code === "22023" ? "paiement-donnees-invalides"
+            : error.code === "42703" ? "paiement-erreur-base"
+              : "paiement-impossible";
+    redirect(`${path}?annee=${parsed.data.financialYear}&erreur=${errorKey}`);
+  }
   const reference = data?.[0]?.payment_reference;
   revalidatePath("/gestion-financiere");
   revalidatePath("/gestion-financiere/cotisations");

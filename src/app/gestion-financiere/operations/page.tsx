@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ArrowDownRight, ArrowUpRight, Download, Plus, ReceiptText } from "lucide-react";
 import { getSignedInUser } from "@/lib/auth";
 import { financeDirectionLabel, financeMethodLabel, formatFinancialDate, formatInr } from "@/lib/finance";
@@ -7,8 +8,9 @@ import { PaginationLinks } from "@/components/pagination-links";
 type Props = { searchParams: Promise<{ page?: string; type?: string; de?: string; a?: string; statut?: string; erreur?: string }> };
 
 export default async function FinanceOperationsPage({ searchParams }: Props) {
-  const [{ supabase }, params] = await Promise.all([getSignedInUser(), searchParams]);
+  const [{ supabase, roles }, params] = await Promise.all([getSignedInUser(), searchParams]);
   if (!supabase) return null;
+  if (!roles.some((role) => role === "treasurer" || role === "super_admin")) redirect("/gestion-financiere?erreur=acces-refuse");
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.page ?? "1", 10) || 1));
   const type = params.type === "income" || params.type === "expense" ? params.type : "";
   const from = /^\d{4}-\d{2}-\d{2}$/.test(params.de ?? "") ? params.de! : "";

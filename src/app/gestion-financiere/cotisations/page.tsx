@@ -51,6 +51,10 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
     "paiement-invalide": "Vérifiez le membre, la date, le montant reçu et la répartition des mois.",
     "repartition-invalide": "La répartition doit égaler le montant reçu et respecter le solde restant de chaque mois.",
     "paiement-impossible": "Le paiement n’a pas été enregistré. Vérifiez l’année, le membre et les mois sélectionnés.",
+    "paiement-acces-refuse": "Votre rôle ou votre authentification renforcée ne permet pas d’enregistrer ce paiement.",
+    "paiement-membre-introuvable": "Le membre sélectionné n’est pas actif ou n’existe plus.",
+    "paiement-donnees-invalides": "Les informations du paiement sont invalides. Vérifiez la date, le montant et le mode choisi.",
+    "paiement-erreur-base": "Le paiement a été annulé par une erreur de configuration de la base financière. Aucune donnée n’a été enregistrée ; la correction doit être synchronisée sur Supabase.",
   };
   const planCards = (plans ?? []).map((plan) => {
     const planYear = Number(plan.starts_on.slice(0, 4));
