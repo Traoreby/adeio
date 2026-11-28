@@ -56,13 +56,13 @@ export function FinancialReportEditor(props: Props) {
 
   const renderCell = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number, cell: FinancialReportCell, calculated = false) => (
     <div className={`financial-report-input-row${!calculated && [cell.quantity, cell.unitPrice, cell.amount].some((value) => value.trim().startsWith("-")) ? " has-negative-value" : ""}`} key={`${side}-${sectionIndex}-${rowIndex}`}>
-      {columns.map(({ key, title }) => <label className={key === "label" ? "financial-report-label-cell" : ""} key={key}>
+      {columns.map(({ key, title }) => <label className={key === "label" ? "financial-report-label-cell" : key === "percent" ? "financial-report-percent-cell" : ""} key={key}>
         <span>{title}</span>
         <input
           aria-label={`${key === "amount" ? "Montant en roupies indiennes" : title} — ${cell.label || "ligne"}`}
           title={key === "amount" ? "Montant en roupies indiennes (INR ₹)" : title}
           inputMode={key === "label" ? undefined : "decimal"}
-          type={key === "label" ? "text" : "number"}
+          type={key === "label" || key === "percent" ? "text" : "number"}
           min={key === "label" ? undefined : 0}
           step={key === "label" ? undefined : "0.01"}
           readOnly={calculated || key === "percent"}
