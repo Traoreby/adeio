@@ -88,7 +88,7 @@ async function createManualPdf(report: { title: string; period_start: string; pe
     drawHeader(page, regular, bold, report.title, `${report.period_start} au ${report.period_end}`, pageIndex + 1);
     drawTable(page, 22, "EMPLOIS", leftRows.slice(pageIndex * pageRows, (pageIndex + 1) * pageRows), regular, bold);
     drawTable(page, 432, "RESSOURCES", rightRows.slice(pageIndex * pageRows, (pageIndex + 1) * pageRows), regular, bold);
-    page.drawText("Document comptable ADEIO · Valeurs saisies manuellement · Montants en roupies indiennes (INR)", { x: 22, y: 18, size: 7, font: regular, color: black });
+    page.drawText("Document comptable ADEIO · Lignes saisies manuellement, sous-totaux et totaux calculés · Montants en INR", { x: 22, y: 18, size: 7, font: regular, color: black });
   }
   return pdf.save();
 }

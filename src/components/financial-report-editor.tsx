@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { FinanceSubmitButton } from "@/components/finance-submit-button";
-import { financialReportRubricLabel, type FinancialReportCell, type FinancialReportData, type FinancialReportSection } from "@/lib/financial-report";
+import { calculateFinancialReportData, financialReportRubricLabel, type FinancialReportCell, type FinancialReportData, type FinancialReportSection } from "@/lib/financial-report";
 
 type ServerAction = (formData: FormData) => void | Promise<void>;
 type Props = {
@@ -26,28 +26,26 @@ const columns: { key: keyof FinancialReportCell; title: string }[] = [
 ];
 
 export function FinancialReportEditor(props: Props) {
-  const [data, setData] = useState(props.initialData);
-  const updateCell = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number | "subtotal" | "total", key: keyof FinancialReportCell, value: string) => {
+  const [data, setData] = useState(() => calculateFinancialReportData(props.initialData));
+  const updateCell = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number, key: keyof FinancialReportCell, value: string) => {
     setData((current) => {
       const next = structuredClone(current);
-      if (rowIndex === "total") next[side].total[key] = value;
-      else if (rowIndex === "subtotal") next[side].sections[sectionIndex].subtotal[key] = value;
-      else next[side].sections[sectionIndex].rows[rowIndex][key] = value;
-      return next;
+      next[side].sections[sectionIndex].rows[rowIndex][key] = value;
+      return calculateFinancialReportData(next);
     });
   };
   const addRow = (side: "emplois" | "ressources", sectionIndex: number) => setData((current) => {
     const next = structuredClone(current);
     next[side].sections[sectionIndex].rows.push({ label: "", quantity: "", unitPrice: "", amount: "", percent: "" });
-    return next;
+    return calculateFinancialReportData(next);
   });
   const removeRow = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number) => setData((current) => {
     const next = structuredClone(current);
     next[side].sections[sectionIndex].rows.splice(rowIndex, 1);
-    return next;
+    return calculateFinancialReportData(next);
   });
 
-  const renderCell = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number | "subtotal" | "total", cell: FinancialReportCell) => (
+  const renderCell = (side: "emplois" | "ressources", sectionIndex: number, rowIndex: number, cell: FinancialReportCell, calculated = false) => (
     <div className="financial-report-input-row" key={`${side}-${sectionIndex}-${rowIndex}`}>
       {columns.map(({ key, title }) => <label className={key === "label" ? "financial-report-label-cell" : ""} key={key}>
         <span>{title}</span>
@@ -57,12 +55,13 @@ export function FinancialReportEditor(props: Props) {
           type={key === "label" ? "text" : "number"}
           min={key === "percent" ? 0 : undefined}
           step={key === "percent" ? "0.01" : "any"}
+          readOnly={calculated || key === "percent"}
           value={cell[key]}
           onChange={(event) => updateCell(side, sectionIndex, rowIndex, key, event.target.value)}
           placeholder={key === "label" ? "Libellé libre" : "—"}
         />
       </label>)}
-      {typeof rowIndex === "number" && <button type="button" className="financial-report-icon-button" onClick={() => removeRow(side, sectionIndex, rowIndex)} aria-label="Supprimer cette ligne" title="Supprimer cette ligne"><Trash2 size={16} /></button>}
+      {!calculated && <button type="button" className="financial-report-icon-button" onClick={() => removeRow(side, sectionIndex, rowIndex)} aria-label="Supprimer cette ligne" title="Supprimer cette ligne"><Trash2 size={16} /></button>}
     </div>
   );
 
@@ -73,10 +72,10 @@ export function FinancialReportEditor(props: Props) {
       <legend>{financialReportRubricLabel(side, sectionIndex, section.title)}</legend>
       {section.rows.map((row, rowIndex) => renderCell(side, sectionIndex, rowIndex, row))}
       <button type="button" className="button-secondary financial-report-add-row" onClick={() => addRow(side, sectionIndex)}><Plus size={15} /> Ajouter une ligne</button>
-      <div className="financial-report-subtotal-label">Sous-total à saisir manuellement</div>
-      {renderCell(side, sectionIndex, "subtotal", section.subtotal)}
+      <div className="financial-report-subtotal-label">Sous-total calculé automatiquement · pourcentage de la partie</div>
+      {renderCell(side, sectionIndex, 0, section.subtotal, true)}
     </fieldset>)}
-    <div className="financial-report-grand-total"><strong>TOTAL GÉNÉRAL — à saisir</strong>{renderCell(side, -1, "total", data[side].total)}</div>
+    <div className="financial-report-grand-total"><strong>TOTAL GÉNÉRAL — calcul automatique</strong>{renderCell(side, -1, 0, data[side].total, true)}</div>
   </div></section>;
 
   return <form action={props.saveAction} className="financial-report-editor">
@@ -86,7 +85,7 @@ export function FinancialReportEditor(props: Props) {
     <input type="hidden" name="period_end" value={props.periodEnd} />
     <input type="hidden" name="report_data" value={JSON.stringify(data)} />
     {props.error && <p role="alert" className="form-error finance-alert">{props.error}</p>}
-    <p className="financial-report-manual-note">Tous les montants, pourcentages et sous-totaux sont saisis manuellement. ADEIO ne récupère et ne recalcule aucune opération financière dans ce rapport.</p>
+    <p className="financial-report-manual-note">Saisissez les montants de chaque ligne. Les sous-totaux, totaux et pourcentages de chaque partie sont calculés automatiquement; les quantités et prix unitaires restent indicatifs. ADEIO ne récupère aucune opération financière depuis les autres modules.</p>
     <div className="financial-report-dual">{renderSide("emplois", data.emplois.sections)}{renderSide("ressources", data.ressources.sections)}</div>
     <div className="financial-report-editor-actions"><FinanceSubmitButton pendingLabel="Enregistrement…" secondary>Enregistrer le brouillon</FinanceSubmitButton><FinanceSubmitButton pendingLabel="Publication…" formAction={props.publishAction}>Publier le rapport</FinanceSubmitButton></div>
   </form>;

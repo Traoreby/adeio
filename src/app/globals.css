@@ -1097,6 +1097,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .financial-report-input-row label { display: block; min-width: 0; }
 .financial-report-input-row label > span { display: none; }
 .financial-report-input-row input { width: 100%; min-width: 0; height: 38px; padding: 6px; border: 1px solid #87948a; border-radius: 5px; background: #fff; color: #111; font-size: 14px; }
+.financial-report-input-row input[readonly] { background: #eef4f0; color: #183b2b; font-weight: 700; cursor: default; }
 .financial-report-input-row input:focus-visible { outline: 2px solid #009e60; outline-offset: 1px; }
 .financial-report-label-cell input { text-align: left; }
 .financial-report-input-row input:not([type="text"]) { text-align: right; }

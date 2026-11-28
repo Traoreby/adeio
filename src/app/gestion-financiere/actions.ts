@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getSignedInUser, hasRequiredMfa } from "@/lib/auth";
-import { createBlankFinancialReportData, FINANCIAL_REPORT_SECTIONS, financialReportTitle, type FinancialReportData } from "@/lib/financial-report";
+import { calculateFinancialReportData, createBlankFinancialReportData, FINANCIAL_REPORT_SECTIONS, financialReportTitle, type FinancialReportData } from "@/lib/financial-report";
 
 const financeRoles = ["treasurer", "auditor", "super_admin"] as const;
 const methods = ["cash", "mobile_money", "bank_transfer", "other"] as const;
@@ -314,14 +314,14 @@ function parseReportData(raw: string): FinancialReportData | null {
     const sections = parsed.data[side].sections;
     if (sections.length !== expected.length || sections.some((section, index) => section.key !== `${side === "emplois" ? "emploi" : "ressource"}-${index + 1}` || section.title !== expected[index])) return null;
   }
-  return parsed.data as FinancialReportData;
+  return calculateFinancialReportData(parsed.data as FinancialReportData);
 }
 
 function hasReportEntries(data: FinancialReportData) {
   const sides = [data.emplois, data.ressources];
-  return sides.some((side) => side.sections.some((section) => section.rows.some((cell) => cell.label.trim() || cell.quantity || cell.unitPrice || cell.amount || cell.percent)
-    || section.subtotal.quantity || section.subtotal.unitPrice || section.subtotal.amount || section.subtotal.percent)
-    || side.total.quantity || side.total.unitPrice || side.total.amount || side.total.percent);
+  return sides.some((side) => side.sections.some((section) => section.rows.some((cell) =>
+    cell.label.trim() || cell.quantity || cell.unitPrice || cell.amount,
+  )));
 }
 
 export async function createFinancialReportDraftAction(formData: FormData) {

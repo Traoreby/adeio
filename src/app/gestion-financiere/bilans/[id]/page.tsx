@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, FileBarChart2 } from "lucide-react";
 import { getSignedInUser } from "@/lib/auth";
-import { createBlankFinancialReportData, isFinancialReportData } from "@/lib/financial-report";
+import { calculateFinancialReportData, createBlankFinancialReportData, isFinancialReportData } from "@/lib/financial-report";
 import { FinancialReportEditor } from "@/components/financial-report-editor";
 import { publishManualFinancialReportAction, saveFinancialReportDraftAction } from "@/app/gestion-financiere/actions";
 
@@ -23,7 +23,7 @@ export default async function EditFinancialReportPage({ params, searchParams }: 
     .eq("id", id).maybeSingle();
   if (error || !report) notFound();
   if (report.published_at) redirect(`/finances/rapports/${report.id}`);
-  const reportData = isFinancialReportData(report.report_data) ? report.report_data : createBlankFinancialReportData();
+  const reportData = calculateFinancialReportData(isFinancialReportData(report.report_data) ? report.report_data : createBlankFinancialReportData());
 
   return <>
     <div className="admin-page-heading"><div><div className="eyebrow eyebrow-green">BROUILLON · RAPPORT MANUEL</div><h1>{report.title}</h1><p>Renseignez librement les lignes. Les valeurs publiées seront conservées telles quelles.</p></div><span className="admin-heading-mark"><FileBarChart2 size={20} /></span></div>
