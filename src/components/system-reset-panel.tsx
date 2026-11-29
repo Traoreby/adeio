@@ -1,0 +1,287 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, LoaderCircle, RefreshCw, ScanSearch, ShieldAlert } from "lucide-react";
+
+type RuntimeStatus = { enabled: boolean; mode: "local" | "production" | "disabled"; message: string };
+type Inventory = {
+  generatedAt: string;
+  accountsToRemove: number;
+  membersToRemove: number;
+  financialRowsToRemove: number;
+  storageFilesToRemove: number;
+  tableCounts: Record<string, number>;
+  storageCounts: Record<string, number>;
+  preservedCounts: Record<string, number>;
+  preservedItems: string[];
+  warning: string;
+};
+type Analysis = { inventory: Inventory; fingerprint: string };
+type ResetOperation = {
+  runId: string;
+  status: "running" | "failed" | "completed";
+  phase: string;
+  pendingTargets?: number;
+  deletionCounts?: Record<string, number>;
+  errorCode?: string | null;
+  inventory?: Inventory;
+};
+
+const tableLabels: Record<string, string> = {
+  contribution_allocations: "Affectations de paiement",
+  contribution_payments: "Paiements de cotisation",
+  contribution_dues: "Échéances",
+  contribution_plan_tariff_changes: "Demandes de changement de tarif",
+  contribution_plan_tariffs: "Tarifs historiques",
+  contribution_plans: "Plans de cotisation",
+  financial_attachments: "Justificatifs financiers",
+  financial_reports: "Rapports financiers",
+  financial_transactions: "Opérations financières",
+  executive_members: "Affectations du Bureau exécutif",
+  executive_terms: "Mandats du Bureau exécutif",
+  member_card_issuances: "Cartes délivrées",
+  member_card_reviews: "Validations de cartes",
+  member_qr_tokens: "Jetons QR",
+  membership_periods: "Périodes d’adhésion",
+  member_education_periods: "Historiques de formation",
+  member_lifecycle_events: "Événements du cycle de vie",
+  member_onboarding: "Dossiers d’onboarding",
+  member_private_details: "Informations privées des membres",
+  members: "Fiches membres",
+  announcements: "Annonces",
+  documents: "Documents de l’association",
+  profiles: "Profils hors Super Admin",
+  user_roles: "Rôles hors Super Admin",
+  audit_log: "Entrées du journal d’audit",
+  auth_accounts: "Comptes Auth supprimés",
+  storage_objects: "Fichiers Storage supprimés",
+};
+
+const phaseLabels: Record<string, string> = {
+  database_pending: "Nettoyage des données en base",
+  storage_pending: "Suppression des fichiers Storage",
+  auth_pending: "Suppression des comptes Auth de test",
+  verifying: "Vérification finale",
+  completed: "Terminé",
+};
+
+export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [operation, setOperation] = useState<ResetOperation | null>(null);
+  const [confirmationPhrase, setConfirmationPhrase] = useState("");
+  const [password, setPassword] = useState("");
+  const [finalConfirmation, setFinalConfirmation] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [messageIsError, setMessageIsError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/admin/system-reset", { cache: "no-store" })
+      .then(async (response) => ({ response, body: await response.json() }))
+      .then(({ response, body }) => {
+        if (cancelled || !response.ok || !body.run) return;
+        const run = body.run as ResetOperation;
+        setOperation(run);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  const counts = analysis?.inventory ?? operation?.inventory ?? null;
+
+  async function analyze() {
+    setBusy(true);
+    setMessage("");
+    setMessageIsError(false);
+    setOperation(null);
+    try {
+      const response = await fetch("/api/admin/system-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "analyze" }),
+        cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "L’analyse n’a pas pu être terminée.");
+      setAnalysis({ inventory: body.inventory, fingerprint: body.fingerprint });
+      setMessage("Analyse terminée en lecture seule. Aucune donnée n’a été modifiée.");
+      setMessageIsError(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "L’analyse n’a pas pu être terminée.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitReset(resume = false) {
+    if (!analysis && !resume) return;
+    setBusy(true);
+    setMessage("");
+    setMessageIsError(false);
+    try {
+      const response = await fetch("/api/admin/system-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: resume ? "resume" : "execute",
+          ...(resume ? { runId: operation?.runId } : { fingerprint: analysis?.fingerprint }),
+          password,
+          confirmationPhrase,
+          finalConfirmation,
+        }),
+        cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "La réinitialisation n’a pas pu être poursuivie.");
+      setOperation({
+        runId: body.runId,
+        status: body.status,
+        phase: body.phase,
+        pendingTargets: body.pendingTargets,
+        deletionCounts: body.deletionCounts,
+        errorCode: body.errorCode,
+        inventory: body.inventory,
+      });
+      setAnalysis(null);
+      setPassword("");
+      setConfirmationPhrase("");
+      setFinalConfirmation(false);
+      setMessage(body.status === "completed"
+        ? "Réinitialisation terminée et contrôles finaux réussis."
+        : body.status === "failed"
+          ? "L’opération est incomplète. Son état est conservé ; corrigez le problème puis reprenez-la."
+          : "Étape effectuée. La réinitialisation reste en cours ; poursuivez pour traiter le lot suivant.");
+      setMessageIsError(body.status === "failed");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "La réinitialisation n’a pas pu être poursuivie.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canStart = Boolean(analysis && confirmationPhrase === "REINITIALISER ADEIO" && password && finalConfirmation && !busy);
+  const canResume = Boolean(operation && operation.status !== "completed" && confirmationPhrase === "REINITIALISER ADEIO" && password && finalConfirmation && !busy);
+
+  return <div className="system-reset-page">
+    <div className="admin-page-heading">
+      <div>
+        <div className="eyebrow eyebrow-green">MAINTENANCE DU SYSTÈME</div>
+        <h1>Réinitialisation complète</h1>
+        <p>Analysez les données ciblées, puis confirmez explicitement chaque réinitialisation.</p>
+      </div>
+    </div>
+
+    <section className={`system-reset-environment ${runtime.enabled ? "is-ready" : "is-blocked"}`} aria-live="polite">
+      <ShieldAlert size={20} aria-hidden="true" />
+      <div><strong>{runtime.enabled ? "Cible autorisée" : "Réinitialisation indisponible"}</strong><p>{runtime.message}</p></div>
+      <span>{runtime.mode === "local" ? "LOCAL" : runtime.mode === "production" ? "PRODUCTION" : "BLOQUÉ"}</span>
+    </section>
+
+    <section className="admin-card system-reset-warning">
+      <div className="system-reset-warning-icon"><AlertTriangle size={21} aria-hidden="true" /></div>
+      <div><h2>Suppression définitive</h2><p>Aucune sauvegarde n’est exigée et aucune restauration ne sera garantie. Les paiements, rapports, historiques, comptes de test et fichiers concernés seront supprimés. Le compte Super Admin connecté et les éléments officiels de carte seront conservés.</p></div>
+    </section>
+
+    {message && <p role={messageIsError ? "alert" : "status"} className={messageIsError ? "form-error" : "form-success"}>{message}</p>}
+
+    {operation && operation.status !== "completed" && <section className="admin-card system-reset-progress">
+      <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">OPÉRATION EN COURS</div><h2>{operation.status === "failed" ? "Réinitialisation interrompue" : "État de la réinitialisation"}</h2></div><span className={`status-chip ${operation.status === "failed" ? "draft" : ""}`}>{operation.status === "failed" ? "À reprendre" : "En cours"}</span></div>
+      <p>Étape : {phaseLabels[operation.phase] ?? operation.phase}. {typeof operation.pendingTargets === "number" ? `${operation.pendingTargets} cible(s) restent à traiter.` : "Le suivi durable permet de reprendre cette opération."}</p>
+      {operation.status === "failed" && <p className="admin-form-note">Aucun message de succès n’est affiché. Les étapes déjà terminées sont conservées dans le suivi.</p>}
+      {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes à supprimer" value={operation.inventory.accountsToRemove} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
+      <ConfirmationFields
+        phrase={confirmationPhrase}
+        onPhraseChange={setConfirmationPhrase}
+        password={password}
+        onPasswordChange={setPassword}
+        finalConfirmation={finalConfirmation}
+        onFinalConfirmationChange={setFinalConfirmation}
+        disabled={busy}
+      />
+      <button className="admin-submit danger-submit" type="button" disabled={!canResume} onClick={() => void submitReset(true)}>
+        {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <RefreshCw size={17} />}
+        {operation.status === "failed" ? "Reprendre la réinitialisation" : "Continuer la réinitialisation"}
+      </button>
+    </section>}
+
+    {operation?.status === "completed" && <section className="admin-card system-reset-complete" role="status">
+      <CheckCircle2 size={22} aria-hidden="true" /><div><h2>Réinitialisation terminée</h2><p>La vérification finale a confirmé la conservation du Super Admin, des références et de la structure de sécurité.</p>
+        {operation.deletionCounts && <ul className="system-reset-report">{Object.entries(operation.deletionCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul>}
+        <button className="admin-submit" type="button" disabled={busy} onClick={() => void analyze()}><ScanSearch size={17} /> Analyser de nouveau</button>
+      </div>
+    </section>}
+
+    {counts && !operation && <section className="admin-card system-reset-analysis">
+      <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">APERÇU DE SUPPRESSION</div><h2>Données recensées</h2></div><span className="status-chip">Lecture seule</span></div>
+      <div className="system-reset-metrics">
+        <Metric label="Comptes Auth à supprimer" value={counts.accountsToRemove} />
+        <Metric label="Fiches membres" value={counts.membersToRemove} />
+        <Metric label="Lignes financières" value={counts.financialRowsToRemove} />
+        <Metric label="Fichiers Storage" value={counts.storageFilesToRemove} />
+      </div>
+      <div className="system-reset-detail-grid">
+        <div><h3>Données visées</h3><ul className="system-reset-report">{Object.entries(counts.tableCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul></div>
+        <div><h3>Fichiers Storage</h3><ul className="system-reset-report">{Object.entries(counts.storageCounts).map(([bucket, count]) => <li key={bucket}><span>{["member-card-official-assets", "official-documents"].includes(bucket) ? `${bucket} · conservé` : `${bucket} · suppression prévue`}</span><strong>{count}</strong></li>)}</ul>
+          <h3>Éléments conservés</h3><ul className="system-reset-preserved">{counts.preservedItems.map((item) => <li key={item}>{item}</li>)}</ul></div>
+      </div>
+      <p className="system-reset-irreversible">{counts.warning}</p>
+      <div className="system-reset-confirmation">
+        <h3>Confirmation renforcée requise</h3>
+        <p>La réauthentification, la phrase exacte et la confirmation finale sont demandées sur chaque lancement ou reprise.</p>
+        <ConfirmationFields
+          phrase={confirmationPhrase}
+          onPhraseChange={setConfirmationPhrase}
+          password={password}
+          onPasswordChange={setPassword}
+          finalConfirmation={finalConfirmation}
+          onFinalConfirmationChange={setFinalConfirmation}
+          disabled={busy}
+        />
+        <button className="admin-submit danger-submit" type="button" disabled={!canStart} onClick={() => void submitReset()}>
+          {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ShieldAlert size={17} />}
+          Réinitialiser complètement ADEIO
+        </button>
+      </div>
+    </section>}
+
+    {!operation && !analysis && <section className="admin-card system-reset-start">
+      <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">ANALYSE PRÉALABLE</div><h2>Examiner les données actuelles</h2><p>Le bouton d’analyse ne crée aucun suivi, ne modifie aucun enregistrement et ne supprime rien.</p></div><ScanSearch size={23} aria-hidden="true" /></div>
+      <button className="admin-submit" type="button" disabled={!runtime.enabled || busy} onClick={() => void analyze()}>
+        {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
+        Analyser les données
+      </button>
+    </section>}
+  </div>;
+}
+
+function Metric({ label, value }: { label: string; value: number }) {
+  return <div className="system-reset-metric"><span>{label}</span><strong>{value.toLocaleString("fr-FR")}</strong></div>;
+}
+
+function ConfirmationFields({
+  phrase, onPhraseChange, password, onPasswordChange, finalConfirmation, onFinalConfirmationChange, disabled,
+}: {
+  phrase: string;
+  onPhraseChange: (value: string) => void;
+  password: string;
+  onPasswordChange: (value: string) => void;
+  finalConfirmation: boolean;
+  onFinalConfirmationChange: (value: boolean) => void;
+  disabled: boolean;
+}) {
+  return <div className="system-reset-confirmation-fields">
+    <label>Phrase exacte de confirmation
+      <input type="text" autoComplete="off" value={phrase} onChange={(event) => onPhraseChange(event.target.value)} disabled={disabled} spellCheck={false} />
+    </label>
+    <label>Mot de passe du Super Admin pour se réauthentifier
+      <input type="password" autoComplete="current-password" value={password} onChange={(event) => onPasswordChange(event.target.value)} disabled={disabled} />
+    </label>
+    <label className="system-reset-final-check">
+      <input type="checkbox" checked={finalConfirmation} onChange={(event) => onFinalConfirmationChange(event.target.checked)} disabled={disabled} />
+      <span>Je confirme la suppression définitive des données affichées. Je comprends qu’aucune restauration ne sera garantie.</span>
+    </label>
+  </div>;
+}

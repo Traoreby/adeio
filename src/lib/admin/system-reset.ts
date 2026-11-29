@@ -1,0 +1,539 @@
+import "server-only";
+
+import { createHash, randomUUID } from "node:crypto";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseServiceClient } from "@/lib/supabase/service";
+
+export const RESET_CONFIRMATION_PHRASE = "REINITIALISER ADEIO";
+const RESETTABLE_TABLES = [
+  "contribution_allocations",
+  "contribution_payments",
+  "contribution_dues",
+  "contribution_plan_tariff_changes",
+  "contribution_plan_tariffs",
+  "contribution_plans",
+  "financial_attachments",
+  "financial_reports",
+  "financial_transactions",
+  "executive_members",
+  "executive_terms",
+  "member_card_issuances",
+  "member_card_reviews",
+  "member_qr_tokens",
+  "membership_periods",
+  "member_education_periods",
+  "member_lifecycle_events",
+  "member_onboarding",
+  "member_private_details",
+  "members",
+  "announcements",
+] as const;
+
+const COUNT_TABLES = [
+  ...RESETTABLE_TABLES,
+  "profiles",
+  "user_roles",
+  "audit_log",
+] as const;
+
+const PRESERVED_TABLES = [
+  "settings",
+  "study_programs",
+  "member_institutions",
+  "executive_positions",
+  "transaction_categories",
+  "financial_years",
+  "member_card_official_assets",
+  "documents",
+] as const;
+
+const BUCKETS = [
+  "member-photos",
+  "financial-attachments",
+  "financial-reports",
+  "official-documents",
+  "member-card-official-assets",
+] as const;
+const PERSONAL_DATA_BUCKETS = BUCKETS.filter((bucket) => !["member-card-official-assets", "official-documents"].includes(bucket));
+const PERSONAL_DATA_BUCKET_SET = new Set<string>(PERSONAL_DATA_BUCKETS);
+const PAGE_SIZE = 500;
+const MAX_TARGETS_PER_ADVANCE = 100;
+
+export type ResetRuntimeStatus = {
+  enabled: boolean;
+  mode: "local" | "production" | "disabled";
+  message: string;
+};
+
+export type ResetInventory = {
+  generatedAt: string;
+  accountsToRemove: number;
+  membersToRemove: number;
+  financialRowsToRemove: number;
+  storageFilesToRemove: number;
+  tableCounts: Record<string, number>;
+  storageCounts: Record<string, number>;
+  preservedCounts: Record<string, number>;
+  preservedRoleNames: string[];
+  preservedItems: string[];
+  warning: string;
+};
+
+export type ResetAnalysis = {
+  inventory: ResetInventory;
+  fingerprint: string;
+  targetAuthIds: string[];
+  storageTargets: StorageTarget[];
+};
+
+type StorageTarget = { bucket_id: string; object_name: string };
+type ResetRun = {
+  id: string;
+  initiated_by: string | null;
+  preserved_super_admin_id: string;
+  status: "running" | "failed" | "completed";
+  phase: "database_pending" | "storage_pending" | "auth_pending" | "verifying" | "completed";
+  inventory: Record<string, unknown>;
+  deletion_counts: Record<string, number>;
+  error_code: string | null;
+  pendingTargets?: number;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+};
+
+export function getResetRuntimeStatus(): ResetRuntimeStatus {
+  if (process.env.ADEIO_SYSTEM_RESET_ENABLED !== "true") {
+    return { enabled: false, mode: "disabled", message: "La réinitialisation est désactivée par configuration serveur." };
+  }
+
+  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!rawUrl) return { enabled: false, mode: "disabled", message: "L’URL Supabase n’est pas configurée." };
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return { enabled: false, mode: "disabled", message: "L’URL Supabase configurée est invalide." };
+  }
+  const hostname = parsedUrl.hostname.toLowerCase();
+
+  if (["localhost", "127.0.0.1", "::1"].includes(hostname)) {
+    return { enabled: true, mode: "local", message: "Instance Supabase locale détectée." };
+  }
+
+  const projectRef = hostname.split(".")[0];
+  const expectedProjectRef = process.env.ADEIO_SYSTEM_RESET_PRODUCTION_PROJECT_REF?.trim();
+  if (
+    parsedUrl.protocol === "https:" && hostname.endsWith(".supabase.co") &&
+    process.env.ADEIO_SYSTEM_RESET_ALLOW_PRODUCTION === "true" &&
+    Boolean(expectedProjectRef) &&
+    expectedProjectRef === projectRef
+  ) {
+    return { enabled: true, mode: "production", message: "Projet distant explicitement autorisé par configuration serveur." };
+  }
+
+  return {
+    enabled: false,
+    mode: "disabled",
+    message: "Cible distante bloquée. Les analyses et réinitialisations sont réservées à l’instance locale, sauf activation de production explicitement configurée.",
+  };
+}
+
+function requireServiceClient() {
+  const client = createSupabaseServiceClient();
+  if (!client) throw new Error("RESET_SERVICE_UNAVAILABLE");
+  return client;
+}
+
+async function exactCount(client: SupabaseClient, table: string, userId?: string) {
+  let query = client.from(table).select("*", { count: "exact", head: true });
+  if (userId) query = query.neq("user_id", userId);
+  const { count, error } = await query;
+  if (error || count === null) throw new Error("RESET_INVENTORY_UNAVAILABLE");
+  return count;
+}
+
+async function listAuthUsers(client: SupabaseClient) {
+  const users: { id: string }[] = [];
+  for (let page = 1; page <= 1000; page += 1) {
+    const { data, error } = await client.auth.admin.listUsers({ page, perPage: 100 });
+    if (error) throw new Error("RESET_AUTH_INVENTORY_UNAVAILABLE");
+    const pageUsers = data.users.map((user) => ({ id: user.id }));
+    users.push(...pageUsers);
+    if (pageUsers.length < 100) return users;
+  }
+  throw new Error("RESET_AUTH_INVENTORY_TOO_LARGE");
+}
+
+async function listBucketObjects(client: SupabaseClient, bucket: string): Promise<StorageTarget[]> {
+  const result: StorageTarget[] = [];
+  const folders = [""];
+  while (folders.length) {
+    const folder = folders.shift()!;
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const { data, error } = await client.storage.from(bucket).list(folder, {
+        limit: PAGE_SIZE,
+        offset,
+        sortBy: { column: "name", order: "asc" },
+      });
+      if (error || !data) throw new Error("RESET_STORAGE_INVENTORY_UNAVAILABLE");
+      for (const entry of data) {
+        const name = folder ? `${folder}/${entry.name}` : entry.name;
+        if (entry.id === null) {
+          folders.push(name);
+        } else {
+          if (name.startsWith("/") || name.split("/").some((part) => part === ".." || part === ".")) {
+            throw new Error("RESET_STORAGE_PATH_INVALID");
+          }
+          result.push({ bucket_id: bucket, object_name: name });
+        }
+      }
+      if (data.length < PAGE_SIZE) break;
+    }
+  }
+  return result.sort((a, b) => a.object_name.localeCompare(b.object_name));
+}
+
+async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
+  const service = requireServiceClient();
+  const [{ data: adminRows, error: adminRolesError }, { data: actorRoles, error: actorRolesError }, authUsers, counts, preservedCounts, bucketsResult, unknownTablesResult] = await Promise.all([
+    service.from("user_roles").select("user_id").eq("role", "super_admin"),
+    service.from("user_roles").select("role").eq("user_id", actorId),
+    listAuthUsers(service),
+    Promise.all(COUNT_TABLES.map(async (table) => [
+      table,
+      await exactCount(service, table, table === "profiles" || table === "user_roles" ? actorId : undefined),
+    ] as const)),
+    Promise.all(PRESERVED_TABLES.map(async (table) => [table, await exactCount(service, table)] as const)),
+    service.storage.listBuckets(),
+    service.rpc("inspect_adeio_system_reset_inventory"),
+  ]);
+  if (adminRolesError || !adminRows || adminRows.length !== 1 || adminRows[0].user_id !== actorId || actorRolesError || !actorRoles?.some((item) => item.role === "super_admin")) {
+    throw new Error("RESET_SOLE_SUPER_ADMIN_CHECK_FAILED");
+  }
+  if (bucketsResult.error || !bucketsResult.data) throw new Error("RESET_BUCKET_INVENTORY_UNAVAILABLE");
+  const unclassifiedTables = unknownTablesResult.data?.unclassified_tables_with_data;
+  if (unknownTablesResult.error || !Array.isArray(unclassifiedTables)) throw new Error("RESET_TABLE_INVENTORY_UNAVAILABLE");
+  if (unclassifiedTables.length > 0) throw new Error("RESET_UNCLASSIFIED_DATA_TABLES");
+  const actualBuckets = bucketsResult.data.map((bucket) => bucket.name).sort();
+  const expectedBuckets = [...BUCKETS].sort();
+  if (JSON.stringify(actualBuckets) !== JSON.stringify(expectedBuckets)) {
+    throw new Error("RESET_UNCLASSIFIED_STORAGE_BUCKET");
+  }
+
+  const authUserIds = authUsers.map((user) => user.id).filter((id) => id !== actorId).sort();
+  const storageTargets: StorageTarget[] = [];
+  const storageCounts: Record<string, number> = {};
+  for (const bucket of BUCKETS) {
+    const objects = await listBucketObjects(service, bucket);
+    storageCounts[bucket] = objects.length;
+    if (PERSONAL_DATA_BUCKET_SET.has(bucket)) storageTargets.push(...objects);
+  }
+  storageTargets.sort((a, b) => a.bucket_id.localeCompare(b.bucket_id) || a.object_name.localeCompare(b.object_name));
+
+  const tableCounts = Object.fromEntries(counts);
+  const nonFinanceTables = new Set([
+    "profiles", "user_roles", "audit_log", "members", "member_private_details",
+    "membership_periods", "member_qr_tokens", "member_onboarding", "member_education_periods",
+    "member_lifecycle_events", "member_card_reviews", "member_card_issuances", "executive_members",
+    "executive_terms", "announcements",
+  ]);
+  const financialRowsToRemove = Object.entries(tableCounts)
+    .filter(([table]) => !nonFinanceTables.has(table))
+    .reduce((sum, [, count]) => sum + count, 0);
+  const inventory: ResetInventory = {
+    generatedAt: new Date().toISOString(),
+    accountsToRemove: authUserIds.length,
+    membersToRemove: tableCounts.members ?? 0,
+    financialRowsToRemove,
+    storageFilesToRemove: storageTargets.length,
+    tableCounts,
+    storageCounts,
+    preservedCounts: {
+      ...Object.fromEntries(preservedCounts),
+      user_roles_for_super_admin: actorRoles.length,
+    },
+    preservedRoleNames: actorRoles.map((item) => item.role).sort(),
+    preservedItems: [
+      "Compte Super Admin courant, UUID, rôle, profil et accès",
+      "Filières, établissements, postes exécutifs, catégories et années financières",
+      "Paramètres système et éléments officiels de carte (signature/cachet)",
+      "Documents officiels de l’association et leurs fichiers Storage",
+      "Buckets Storage, tables, colonnes, relations, fonctions, RPC, RLS et permissions",
+      "Historique technique des opérations de réinitialisation",
+    ],
+    warning: "Suppression définitive des données listées. Aucune restauration ne sera garantie.",
+  };
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify({ actorId, inventory: { ...inventory, generatedAt: undefined }, authUserIds, storageTargets }))
+    .digest("hex");
+  return { inventory, fingerprint, targetAuthIds: authUserIds, storageTargets };
+}
+
+export async function analyzeSystemReset(actorId: string) {
+  const env = getResetRuntimeStatus();
+  if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  const analysis = await buildResetAnalysis(actorId);
+  return { inventory: analysis.inventory, fingerprint: analysis.fingerprint };
+}
+
+async function verifyPassword(actorId: string, password: string) {
+  const service = requireServiceClient();
+  const { data: account, error: accountError } = await service.auth.admin.getUserById(actorId);
+  const email = account.user?.email;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (accountError || !email || !url || !publishableKey) return false;
+
+  const verifier = createClient(url, publishableKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await verifier.auth.signInWithPassword({ email, password });
+  return !error && data.user?.id === actorId;
+}
+
+async function updateRun(service: SupabaseClient, runId: string, values: Record<string, unknown>) {
+  const { error } = await service.from("system_reset_runs").update(values).eq("id", runId);
+  if (error) throw new Error("RESET_PROGRESS_WRITE_FAILED");
+}
+
+async function advanceResetRun(service: SupabaseClient, runId: string, actorId: string) {
+  const { data: run, error: runError } = await service
+    .from("system_reset_runs")
+    .select("id,initiated_by,preserved_super_admin_id,status,phase,inventory,deletion_counts,error_code,created_at,updated_at,completed_at")
+    .eq("id", runId)
+    .maybeSingle();
+  if (runError || !run || run.initiated_by !== actorId || run.preserved_super_admin_id !== actorId || run.status === "completed") {
+    throw new Error("RESET_RUN_NOT_FOUND");
+  }
+
+  if (run.phase === "database_pending") {
+    const { error } = await service.rpc("purge_adeio_operational_data", { p_run_id: runId, p_actor_id: actorId });
+    if (error) throw new Error("RESET_DATABASE_PHASE_FAILED");
+    const { error: phaseError } = await service.from("system_reset_runs").update({ phase: "storage_pending", updated_at: new Date().toISOString() }).eq("id", runId);
+    if (phaseError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
+  }
+
+  const { data: currentRun, error: currentError } = await service
+    .from("system_reset_runs")
+    .select("phase,deletion_counts")
+    .eq("id", runId)
+    .single();
+  if (currentError || !currentRun) throw new Error("RESET_RUN_NOT_FOUND");
+
+  if (currentRun.phase === "storage_pending") {
+    const { data: targets, error } = await service
+      .from("system_reset_targets")
+      .select("id,target_type,auth_user_id,bucket_id,object_name,status")
+      .eq("run_id", runId)
+      .eq("target_type", "storage_object")
+      .in("status", ["pending", "failed"])
+      .order("id", { ascending: true })
+      .limit(MAX_TARGETS_PER_ADVANCE);
+    if (error || !targets) throw new Error("RESET_TARGET_READ_FAILED");
+    const buckets = [...new Set(targets.map((item) => item.bucket_id).filter((value): value is string => Boolean(value)))];
+    for (const bucket of buckets) {
+      const group = targets.filter((item) => item.bucket_id === bucket);
+      const paths = group.map((item) => item.object_name).filter((value): value is string => Boolean(value));
+      if (!paths.length) continue;
+      const { error: storageError } = await service.storage.from(bucket).remove(paths);
+      if (storageError) {
+        await service.from("system_reset_targets").update({ status: "failed", error_code: "storage-delete-failed", updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
+        throw new Error("RESET_STORAGE_PHASE_FAILED");
+      }
+      const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
+      if (markError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
+    }
+    const { count, error: pendingError } = await service
+      .from("system_reset_targets")
+      .select("id", { count: "exact", head: true })
+      .eq("run_id", runId)
+      .eq("target_type", "storage_object")
+      .neq("status", "deleted");
+    if (pendingError || count === null) throw new Error("RESET_TARGET_READ_FAILED");
+    if (count === 0) await updateRun(service, runId, { phase: "auth_pending", updated_at: new Date().toISOString() });
+  }
+
+  const { data: phaseRun, error: phaseReadError } = await service.from("system_reset_runs").select("phase,deletion_counts").eq("id", runId).single();
+  if (phaseReadError || !phaseRun) throw new Error("RESET_RUN_NOT_FOUND");
+
+  if (phaseRun.phase === "auth_pending") {
+    const { data: targets, error } = await service
+      .from("system_reset_targets")
+      .select("id,target_type,auth_user_id,bucket_id,object_name,status")
+      .eq("run_id", runId)
+      .eq("target_type", "auth_user")
+      .in("status", ["pending", "failed"])
+      .order("id", { ascending: true })
+      .limit(10);
+    if (error || !targets) throw new Error("RESET_TARGET_READ_FAILED");
+    for (const target of targets) {
+      if (!target.auth_user_id || target.auth_user_id === actorId) throw new Error("RESET_AUTH_TARGET_INVALID");
+      const { data: authUser, error: lookupError } = await service.auth.admin.getUserById(target.auth_user_id);
+      if (lookupError && lookupError.status !== 404) {
+        await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-lookup-failed", updated_at: new Date().toISOString() }).eq("id", target.id);
+        throw new Error("RESET_AUTH_PHASE_FAILED");
+      }
+      if (authUser.user) {
+        const { error: deleteError } = await service.auth.admin.deleteUser(target.auth_user_id, false);
+        if (deleteError) {
+          await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-delete-failed", updated_at: new Date().toISOString() }).eq("id", target.id);
+          throw new Error("RESET_AUTH_PHASE_FAILED");
+        }
+      }
+      const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, updated_at: new Date().toISOString() }).eq("id", target.id);
+      if (markError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
+    }
+    const { count, error: pendingError } = await service
+      .from("system_reset_targets")
+      .select("id", { count: "exact", head: true })
+      .eq("run_id", runId)
+      .eq("target_type", "auth_user")
+      .neq("status", "deleted");
+    if (pendingError || count === null) throw new Error("RESET_TARGET_READ_FAILED");
+    if (count === 0) await updateRun(service, runId, { phase: "verifying", updated_at: new Date().toISOString() });
+  }
+
+  const { data: finalRun, error: finalRunError } = await service
+    .from("system_reset_runs")
+    .select("id,status,phase,deletion_counts,inventory")
+    .eq("id", runId)
+    .single();
+  if (finalRunError || !finalRun) throw new Error("RESET_RUN_NOT_FOUND");
+  if (finalRun.phase === "verifying") {
+    const finalAnalysis = await buildResetAnalysis(actorId);
+    if (finalAnalysis.inventory.accountsToRemove !== 0 || finalAnalysis.inventory.membersToRemove !== 0 || finalAnalysis.inventory.financialRowsToRemove !== 0 || finalAnalysis.inventory.storageFilesToRemove !== 0) {
+      throw new Error("RESET_FINAL_VERIFICATION_FAILED");
+    }
+    const protectedCountsBefore = (finalRun.inventory as { preservedCounts?: Record<string, number> }).preservedCounts ?? {};
+    if (JSON.stringify(finalAnalysis.inventory.preservedCounts) !== JSON.stringify(protectedCountsBefore)) {
+      throw new Error("RESET_PRESERVED_DATA_VERIFICATION_FAILED");
+    }
+    const protectedStorageBefore = (finalRun.inventory as { storageCounts?: Record<string, number> }).storageCounts ?? {};
+    if (finalAnalysis.inventory.storageCounts["member-card-official-assets"] !== protectedStorageBefore["member-card-official-assets"] || finalAnalysis.inventory.storageCounts["official-documents"] !== protectedStorageBefore["official-documents"]) {
+      throw new Error("RESET_PRESERVED_DATA_VERIFICATION_FAILED");
+    }
+    const protectedRolesBefore = (finalRun.inventory as { preservedRoleNames?: string[] }).preservedRoleNames ?? [];
+    if (JSON.stringify(finalAnalysis.inventory.preservedRoleNames) !== JSON.stringify(protectedRolesBefore)) {
+      throw new Error("RESET_PRESERVED_DATA_VERIFICATION_FAILED");
+    }
+    const { data: totals, error: totalsError } = await service.from("system_reset_targets").select("target_type,status").eq("run_id", runId);
+    if (totalsError || !totals || totals.some((item) => item.status !== "deleted")) throw new Error("RESET_TARGETS_INCOMPLETE");
+    const targetSummary = {
+      auth_accounts: totals.filter((item) => item.target_type === "auth_user").length,
+      storage_objects: totals.filter((item) => item.target_type === "storage_object").length,
+    };
+    const finalReport = { ...finalRun.deletion_counts, ...targetSummary };
+    const { data: completion, error: completionError } = await service.rpc("complete_adeio_system_reset", {
+      p_run_id: runId,
+      p_actor_id: actorId,
+      p_final_report: finalReport,
+    });
+    if (completionError || !completion) throw new Error("RESET_FINAL_VERIFICATION_FAILED");
+    return { status: "completed" as const, runId, phase: "completed", deletionCounts: completion as Record<string, number>, inventory: finalRun.inventory as ResetInventory };
+  }
+
+  const { data: progressTargets, error: progressError } = await service
+    .from("system_reset_targets")
+    .select("target_type,status")
+    .eq("run_id", runId);
+  if (progressError || !progressTargets) throw new Error("RESET_TARGET_READ_FAILED");
+  const pendingTargets = progressTargets.filter((item) => item.status !== "deleted").length;
+  return {
+    status: "running" as const,
+    runId,
+    phase: finalRun.phase,
+    pendingTargets,
+    deletionCounts: finalRun.deletion_counts as Record<string, number>,
+    inventory: finalRun.inventory as ResetInventory,
+  };
+}
+
+export async function executeSystemReset(input: {
+  actorId: string;
+  password: string;
+  confirmationPhrase: string;
+  finalConfirmation: boolean;
+  fingerprint?: string;
+  runId?: string;
+}) {
+  const env = getResetRuntimeStatus();
+  if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  if (input.confirmationPhrase !== RESET_CONFIRMATION_PHRASE || input.finalConfirmation !== true || input.password.length < 1) {
+    throw new Error("RESET_CONFIRMATION_REQUIRED");
+  }
+  if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
+
+  const service = requireServiceClient();
+  let runId = input.runId;
+  if (!runId) {
+    if (!input.fingerprint) throw new Error("RESET_ANALYSIS_REQUIRED");
+    const analysis = await buildResetAnalysis(input.actorId);
+    if (analysis.fingerprint !== input.fingerprint) throw new Error("RESET_ANALYSIS_STALE");
+    const { data: run, error } = await service.rpc("create_adeio_system_reset_run", {
+      p_actor_id: input.actorId,
+      p_inventory: analysis.inventory,
+      p_auth_user_ids: analysis.targetAuthIds,
+      p_storage_targets: analysis.storageTargets,
+    });
+    if (error || typeof run !== "string") throw new Error("RESET_RUN_CREATE_FAILED");
+    runId = run;
+  }
+
+  const leaseToken = randomUUID();
+  const { data: acquired, error: lockError } = await service.rpc("acquire_adeio_system_reset_lock", {
+    p_run_id: runId,
+    p_actor_id: input.actorId,
+    p_lease_token: leaseToken,
+  });
+  if (lockError || acquired !== true) throw new Error("RESET_ALREADY_RUNNING");
+
+  try {
+    if (input.runId) {
+      const { error: runError } = await service
+        .from("system_reset_runs")
+        .update({ status: "running", error_code: null, updated_at: new Date().toISOString() })
+        .eq("id", runId)
+        .eq("initiated_by", input.actorId)
+        .eq("status", "failed");
+      if (runError) throw new Error("RESET_RUN_RESUME_FAILED");
+      const { error: targetError } = await service
+        .from("system_reset_targets")
+        .update({ status: "pending", error_code: null, updated_at: new Date().toISOString() })
+        .eq("run_id", runId)
+        .eq("status", "failed");
+      if (targetError) throw new Error("RESET_RUN_RESUME_FAILED");
+    }
+    return await advanceResetRun(service, runId, input.actorId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "RESET_OPERATION_FAILED";
+    await service.from("system_reset_runs").update({ status: "failed", error_code: message, updated_at: new Date().toISOString() }).eq("id", runId);
+    const { data: failedRun } = await service.from("system_reset_runs").select("inventory,deletion_counts,phase").eq("id", runId).maybeSingle();
+    return { status: "failed" as const, runId, errorCode: message, inventory: failedRun?.inventory as ResetInventory | undefined, deletionCounts: failedRun?.deletion_counts as Record<string, number> | undefined, phase: failedRun?.phase };
+  } finally {
+    await service.rpc("release_adeio_system_reset_lock", { p_run_id: runId, p_lease_token: leaseToken });
+  }
+}
+
+export async function getLatestResetRun(actorId: string) {
+  const env = getResetRuntimeStatus();
+  if (!env.enabled) return { run: null, runtime: env };
+  const service = requireServiceClient();
+  const { data: run, error } = await service
+    .from("system_reset_runs")
+    .select("id,status,phase,inventory,deletion_counts,error_code,created_at,updated_at,completed_at")
+    .eq("initiated_by", actorId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error("RESET_STATUS_UNAVAILABLE");
+  if (!run) return { run: null, runtime: env };
+  const { count, error: targetError } = await service
+    .from("system_reset_targets")
+    .select("id", { count: "exact", head: true })
+    .eq("run_id", run.id)
+    .neq("status", "deleted");
+  if (targetError || count === null) throw new Error("RESET_STATUS_UNAVAILABLE");
+  return { run: { ...run, pendingTargets: count } as ResetRun, runtime: env };
+}
