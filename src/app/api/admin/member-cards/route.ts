@@ -56,6 +56,51 @@ function fitText(text: string, maxWidth: number, font: PDFFont, size: number) {
   return value;
 }
 
+function wrapName(text: string, maxWidth: number, font: PDFFont, size: number) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/).filter(Boolean)) {
+    if (font.widthOfTextAtSize(word, size) > maxWidth) {
+      if (line) lines.push(line);
+      line = "";
+      let part = "";
+      for (const character of word) {
+        if (part && font.widthOfTextAtSize(part + character, size) > maxWidth) {
+          lines.push(part);
+          part = character;
+        } else part += character;
+      }
+      line = part;
+      continue;
+    }
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && font.widthOfTextAtSize(candidate, size) > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else line = candidate;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function drawNameField(page: PDFPage, label: string, value: string, x: number, labelY: number, valueY: number, maxWidth: number, maxHeight: number, bold: PDFFont) {
+  page.drawText(label, { x, y: labelY, size: 5.3, font: bold, color: GREEN });
+  let size = 8.2;
+  let lines = wrapName(value, maxWidth, bold, size);
+  while (size > 5.3 && lines.length * (size + 1) > maxHeight) {
+    size = Math.max(5.3, size - 0.3);
+    lines = wrapName(value, maxWidth, bold, size);
+  }
+  lines.forEach((line, index) => page.drawText(line, {
+    x,
+    y: valueY - index * (size + 1),
+    size,
+    font: bold,
+    color: DARK,
+  }));
+  return valueY - Math.max(0, lines.length - 1) * (size + 1);
+}
+
 function cardPosition(index: number) {
   const width = 595.28, height = 841.89, cardW = 243, cardH = 153, gapX = 24, gapY = 17, marginX = 30, marginY = 39;
   const pageIndex = index % 8;
@@ -65,6 +110,9 @@ function cardPosition(index: number) {
 
 function drawShell(page: PDFPage, x: number, y: number, cardW: number, cardH: number) {
   page.drawRectangle({ x, y, width: cardW, height: cardH, color: rgb(1, 1, 1), borderColor: rgb(0.83, 0.88, 0.84), borderWidth: 1 });
+}
+
+function drawCardAccents(page: PDFPage, x: number, y: number, cardW: number, cardH: number) {
   page.drawRectangle({ x, y: y + cardH - 5, width: cardW * 0.34, height: 5, color: ORANGE });
   page.drawRectangle({ x: x + cardW * 0.34, y: y + cardH - 5, width: cardW * 0.32, height: 5, color: rgb(1, 1, 1) });
   page.drawRectangle({ x: x + cardW * 0.66, y: y + cardH - 5, width: cardW * 0.34, height: 5, color: GREEN });
@@ -179,7 +227,12 @@ export async function POST(request: NextRequest) {
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const logoBytes = await readFile(join(process.cwd(), "public", "adeio-logo.jpeg"));
-  const logo = await pdf.embedJpg(logoBytes);
+  const cardW = 243, cardH = 153;
+  const watermarkBytes = await sharp(logoBytes)
+    .resize({ width: 972, height: 612, fit: "cover", position: "centre" })
+    .jpeg({ quality: 90 })
+    .toBuffer();
+  const watermark = await pdf.embedJpg(watermarkBytes);
   const pageCount = Math.ceil(prepared.length / 8);
   for (let sheet = 0; sheet < pageCount; sheet += 1) {
     const pageMembers = prepared.slice(sheet * 8, (sheet + 1) * 8);
@@ -188,12 +241,14 @@ export async function POST(request: NextRequest) {
     for (let localIndex = 0; localIndex < pageMembers.length; localIndex += 1) {
       const item = pageMembers[localIndex];
       const snap = item.issuance.member_snapshot;
-      const { cardW, cardH, x, y } = cardPosition(localIndex);
+      const { x, y } = cardPosition(localIndex);
       drawShell(front, x, y, cardW, cardH);
       drawShell(back, x, y, cardW, cardH);
-      // Keep the front watermark in the open central field, behind all printed content.
-      drawImageContained(front, logo, x + 104, y + 40, 48, 48, 0.04);
-      drawImageContained(back, logo, x + 80, y + 39, 67, 67, 0.08);
+      // Full-face watermark: image is cropped to the card aspect ratio and kept faint below every card element.
+      front.drawImage(watermark, { x, y, width: cardW, height: cardH, opacity: 0.06 });
+      back.drawImage(watermark, { x, y, width: cardW, height: cardH, opacity: 0.06 });
+      drawCardAccents(front, x, y, cardW, cardH);
+      drawCardAccents(back, x, y, cardW, cardH);
 
       front.drawText("ADEIO", { x: x + 13, y: y + cardH - 25, size: 12, font: bold, color: GREEN });
       front.drawText("CARTE DE MEMBRE", { x: x + 57, y: y + cardH - 24, size: 7, font: bold, color: DARK });
@@ -214,12 +269,16 @@ export async function POST(request: NextRequest) {
         front.drawEllipse({ x: photoX + 21.5, y: y + 59, xScale: 13, yScale: 8, color: rgb(0.68, 0.73, 0.69) });
         textX = photoX + 52;
       }
-      front.drawText(fitText(`${snap.first_name} ${snap.last_name}`, x + cardW - 83 - textX, bold, 9), { x: textX, y: y + 83, size: 9, font: bold, color: DARK });
-      front.drawText(fitText(snap.member_number, 140, regular, 8), { x: textX, y: y + 68, size: 8, font: regular, color: DARK });
-      front.drawText(fitText(snap.study_program, 140, regular, 7), { x: textX, y: y + 55, size: 7, font: regular, color: GREEN });
-      front.drawText(fitText(snap.status, 140, bold, 6.5), { x: textX, y: y + 43, size: 6.5, font: bold, color: GREEN });
-      front.drawText(fitText(snap.institution, 205, regular, 6.5), { x: photoX, y: y + 32, size: 6.5, font: regular, color: MUTED });
-      front.drawText(`${snap.status} · ADHÉSION ${snap.joined_year}`, { x: photoX, y: y + 17, size: 6.5, font: bold, color: GREEN });
+      const nameWidth = x + cardW - 77 - textX;
+      const surnameBottom = drawNameField(front, "NOM", snap.last_name, textX, y + 109, y + 99, nameWidth, 22, bold);
+      const firstNamesLabelY = Math.min(y + 76, surnameBottom - 9);
+      const firstNamesBottom = drawNameField(front, "PRÉNOMS", snap.first_name, textX, firstNamesLabelY, firstNamesLabelY - 10, nameWidth, 22, bold);
+      const numberY = firstNamesBottom - 10;
+      const programY = numberY - 10;
+      front.drawText(fitText(snap.member_number, nameWidth, regular, 7.2), { x: textX, y: numberY, size: 7.2, font: regular, color: DARK });
+      front.drawText(fitText(snap.study_program, nameWidth, regular, 6.5), { x: textX, y: programY, size: 6.5, font: regular, color: GREEN });
+      front.drawText(fitText(snap.institution, 205, regular, 6.5), { x: photoX, y: y + 25, size: 6.5, font: regular, color: MUTED });
+      front.drawText(`${snap.status} · ADHÉSION ${snap.joined_year}`, { x: photoX, y: y + 14, size: 6.5, font: bold, color: GREEN });
 
       back.drawText("ASSOCIATION DES ÉTUDIANTS", { x: x + 14, y: y + cardH - 29, size: 8, font: bold, color: DARK });
       back.drawText("IVOIRIENS DE L’ODISHA", { x: x + 14, y: y + cardH - 43, size: 8, font: bold, color: DARK });
