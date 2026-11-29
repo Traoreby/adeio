@@ -4,14 +4,14 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { recordContributionPaymentAction, setContributionDueConcernStatusAction } from "@/app/gestion-financiere/actions";
 import { FinanceSubmitButton } from "@/components/finance-submit-button";
 
-type MemberOption = { id: string; member_number: string; first_name: string; last_name: string };
+type MemberOption = { id: string; member_number: string; first_name: string; last_name: string; member_status: "active" | "archived" };
 type DueMonth = { due_id: string | null; month_number: number; month_due_inr: number; month_paid_inr: number; month_remaining_inr: number; payment_status: string };
-type Props = { members: MemberOption[]; initialYear: number };
+type Props = { members: MemberOption[]; initialYear: number; initialMemberId?: string };
 
 const monthNames = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 
-export function ContributionPaymentForm({ members, initialYear }: Props) {
-  const [memberId, setMemberId] = useState("");
+export function ContributionPaymentForm({ members, initialYear, initialMemberId = "" }: Props) {
+  const [memberId, setMemberId] = useState(initialMemberId);
   const [year, setYear] = useState(String(initialYear));
   const [months, setMonths] = useState<DueMonth[]>([]);
   const [selected, setSelected] = useState<Record<string, string>>({});
@@ -27,8 +27,10 @@ export function ContributionPaymentForm({ members, initialYear }: Props) {
   const requestKey = memberId && /^\d{4}$/.test(year) ? `${memberId}:${year}` : "";
   const loading = Boolean(requestKey && loadedKey !== requestKey);
   const visibleLoadError = requestKey && loadedKey === requestKey ? loadError : "";
+  const selectedMember = members.find((member) => member.id === memberId);
+  const selectedMemberIsArchived = selectedMember?.member_status === "archived";
   const [validationError, setValidationError] = useState("");
-  const [paidOn, setPaidOn] = useState(new Date().toISOString().slice(0, 10));
+  const [paidOn, setPaidOn] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
   const allocatedTotal = useMemo(() => Object.values(selected).reduce((sum, value) => sum + (Number(value) || 0), 0), [selected]);
 
   useEffect(() => {
@@ -117,7 +119,7 @@ export function ContributionPaymentForm({ members, initialYear }: Props) {
   }}>
     <input type="hidden" name="allocations_json" value={allocationJson} readOnly />
     <input type="hidden" name="financial_year" value={year} />
-    <div><label htmlFor="payment-member">Membre</label><select id="payment-member" name="member_id" required value={memberId} onChange={(event) => { setMemberId(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="">Choisir un membre actif</option>{members.map((member) => <option value={member.id} key={member.id}>{member.member_number} · {member.first_name} {member.last_name}</option>)}</select></div>
+    <div><label htmlFor="payment-member">Membre avec un solde à recouvrer</label><select id="payment-member" name="member_id" required value={memberId} onChange={(event) => { setMemberId(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="">Choisir un membre</option>{members.map((member) => <option value={member.id} key={member.id}>{member.member_number} · {member.first_name} {member.last_name} · {member.member_status === "archived" ? "Archivé" : "Actif"}</option>)}</select>{selectedMemberIsArchived && <p className="admin-form-note">Ce membre reste archivé. Seuls ses soldes d’échéances historiques échus peuvent être encaissés ; son compte et son statut ne seront pas modifiés.</p>}</div>
     <div className="admin-form-grid"><div><label htmlFor="payment-financial-year">Année financière</label><input id="payment-financial-year" type="number" min="1900" max="2200" required value={year} onChange={(event) => { setYear(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }} /></div><div><label htmlFor="payment-date">Date du paiement</label><input id="payment-date" name="paid_on" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /></div></div>
     <div className="admin-form-grid"><div><label htmlFor="payment-method">Mode de paiement</label><select id="payment-method" name="payment_method" required defaultValue="cash"><option value="cash">Espèces</option><option value="online">Online</option></select></div><div><label htmlFor="payment-amount">Montant total reçu (INR)</label><input id="payment-amount" name="amount_inr" type="number" min="1" max="1000000000000" step="1" required value={amountReceived} onChange={(event) => { setAmountReceived(event.target.value); setValidationError(""); }} placeholder="Ex. 1200" /></div></div>
     <fieldset className="contribution-month-picker"><legend>Mois concernés et répartition (INR)</legend>
@@ -126,13 +128,14 @@ export function ContributionPaymentForm({ members, initialYear }: Props) {
       {!loading && !visibleLoadError && months.map((month) => {
         const checked = Boolean(month.due_id && Object.hasOwn(selected, month.due_id));
         const isNotConcerned = month.payment_status === "not_concerned";
+        const isNotDue = selectedMemberIsArchived && month.payment_status === "not_due";
         const hasPayment = month.payment_status === "partial" || month.payment_status === "paid";
         const changingStatus = concernStatusMonth === month.month_number;
         return <div className="contribution-month-row" key={month.month_number}>
-          <label><input type="checkbox" disabled={!month.due_id || isNotConcerned || month.month_remaining_inr <= 0} checked={checked} onChange={(event) => toggleMonth(month, event.target.checked)} /> <span>{monthNames[month.month_number - 1]}{isNotConcerned ? " · Non concerné" : ""}</span></label>
-          <span>{isNotConcerned ? "Non concerné · 0 ₹ dû" : `Dû ${month.month_due_inr.toLocaleString("en-IN")} · payé ${month.month_paid_inr.toLocaleString("en-IN")} · reste ${month.month_remaining_inr.toLocaleString("en-IN")} ₹`}</span>
-          <input aria-label={`Montant affecté à ${monthNames[month.month_number - 1]}`} type="number" min="1" max={month.month_remaining_inr} step="1" disabled={!checked || isNotConcerned} value={checked ? selected[month.due_id!] : ""} onChange={(event) => changeAllocation(month, event.target.value)} />
-          {month.due_id && (hasPayment || month.payment_status === "unpaid" || isNotConcerned) && <div className="contribution-exemption-control">
+          <label><input type="checkbox" disabled={!month.due_id || isNotConcerned || isNotDue || month.month_remaining_inr <= 0} checked={checked} onChange={(event) => toggleMonth(month, event.target.checked)} /> <span>{monthNames[month.month_number - 1]}{isNotConcerned ? " · Non concerné" : isNotDue ? " · Pas encore échu" : ""}</span></label>
+          <span>{isNotConcerned ? "Non concerné · 0 ₹ dû" : isNotDue ? "Échéance pas encore arrivée · non sélectionnable" : `Dû ${month.month_due_inr.toLocaleString("en-IN")} · payé ${month.month_paid_inr.toLocaleString("en-IN")} · reste ${month.month_remaining_inr.toLocaleString("en-IN")} ₹`}</span>
+          <input aria-label={`Montant affecté à ${monthNames[month.month_number - 1]}`} type="number" min="1" max={month.month_remaining_inr} step="1" disabled={!checked || isNotConcerned || isNotDue} value={checked ? selected[month.due_id!] : ""} onChange={(event) => changeAllocation(month, event.target.value)} />
+          {!selectedMemberIsArchived && month.due_id && (hasPayment || month.payment_status === "unpaid" || isNotConcerned) && <div className="contribution-exemption-control">
             {hasPayment ? <small>Un mois avec un paiement ne peut pas être marqué non concerné.</small> : <>
               <button type="button" className="text-link contribution-status-button" disabled={isConcernPending} onClick={() => { setConcernStatusMonth(changingStatus ? null : month.month_number); setConcernReason(""); setConcernFeedback(""); setConcernFeedbackError(false); }}>
                 {isNotConcerned ? "Rétablir le mois" : "Marquer non concerné"}

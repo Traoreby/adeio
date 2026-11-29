@@ -23,9 +23,11 @@ const adminItems = [
 ];
 
 const financeItems = [
-  { href: "/gestion-financiere", label: "Vue financière", icon: Landmark },
+  { href: "/gestion-financiere", label: "Finances actuelles", icon: Landmark },
   { href: "/gestion-financiere/operations", label: "Opérations", icon: ScrollText },
-  { href: "/gestion-financiere/cotisations", label: "Cotisations et arriérés", icon: Banknote },
+  { href: "/gestion-financiere/cotisations", label: "Cotisations", icon: Banknote },
+  { href: "/gestion-financiere/arrieres", label: "Arriérés", icon: Banknote },
+  { href: "/gestion-financiere/archives", label: "Archives financières", icon: Archive },
   { href: "/gestion-financiere/bilans", label: "Bilans financiers", icon: Newspaper },
 ];
 

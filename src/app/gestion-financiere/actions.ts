@@ -243,17 +243,20 @@ export async function recordContributionPaymentAction(formData: FormData) {
     p_note: parsed.data.note || null,
   });
   if (error) {
-    const errorKey = error.code === "23514" ? "repartition-invalide"
+    const errorKey = error.code === "23514" && error.message.includes("compte archivé") ? "recouvrement-archive-invalide"
+      : error.code === "23514" ? "repartition-invalide"
       : error.code === "42501" ? "paiement-acces-refuse"
         : error.code === "P0002" ? "paiement-membre-introuvable"
           : error.code === "22023" ? "paiement-donnees-invalides"
             : error.code === "42703" ? "paiement-erreur-base"
               : "paiement-impossible";
-    redirect(`${path}?annee=${parsed.data.financialYear}&erreur=${errorKey}`);
+    redirect(`${path}?annee=${parsed.data.financialYear}&membre=${parsed.data.memberId}&erreur=${errorKey}`);
   }
   const reference = data?.[0]?.payment_reference;
   revalidatePath("/gestion-financiere");
   revalidatePath("/gestion-financiere/cotisations");
+  revalidatePath("/gestion-financiere/arrieres");
+  revalidatePath("/gestion-financiere/archives");
   revalidatePath("/gestion-financiere/operations");
   revalidatePath("/finances");
   revalidatePath("/espace-membre/cotisations");

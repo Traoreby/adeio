@@ -8,8 +8,8 @@ import { ContributionPlanForm } from "@/components/contribution-plan-form";
 import { FinanceSubmitButton } from "@/components/finance-submit-button";
 import { PaginationLinks } from "@/components/pagination-links";
 
-type Props = { searchParams: Promise<{ statut?: string; erreur?: string; page?: string; annee?: string; situation?: string; q?: string }> };
-type MemberOption = { id: string; member_number: string; first_name: string; last_name: string };
+type Props = { searchParams: Promise<{ statut?: string; erreur?: string; page?: string; annee?: string; situation?: string; q?: string; membre?: string }> };
+type MemberOption = { id: string; member_number: string; first_name: string; last_name: string; member_status: "active" | "archived" };
 type LedgerMember = { member_id: string; member_number: string; first_name: string; last_name: string; sex: string | null; initial_claim_inr: number; total_paid_inr: number; remaining_inr: number; treasurer_comment: string | null; payment_status: "up_to_date" | "partial" | "overdue"; total_count: number };
 
 export default async function FinanceContributionsPage({ searchParams }: Props) {
@@ -22,10 +22,10 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
   const pageSize = 50;
   const validStatus = ["up_to_date", "partial", "overdue"].includes(params.situation ?? "") ? params.situation! : null;
   const search = params.q?.trim().slice(0, 80) ?? "";
-  const [{ data: plans }, { data: terms }, { data: members }, { data: ledger }, { data: totalsRows }, { data: monthTotalsRows }, { data: tariffChanges }] = await Promise.all([
+  const [{ data: plans }, { data: terms }, { data: members, error: recoveryMembersError }, { data: ledger }, { data: totalsRows }, { data: monthTotalsRows }, { data: tariffChanges }] = await Promise.all([
     supabase.from("contribution_plans").select("id,name,amount_inr,starts_on,ends_on,is_active,status,executive_term_id").eq("currency_code", "INR").order("starts_on", { ascending: false }).limit(50),
     supabase.from("executive_terms").select("id,title,starts_on,ends_on,is_current").not("ends_on", "is", null).order("starts_on", { ascending: false }).limit(50),
-    supabase.rpc("get_finance_contribution_members", { p_year: year, p_member_id: null }),
+    supabase.rpc("get_finance_recovery_members", { p_year: year, p_member_id: null }),
     supabase.rpc("get_contribution_year_summary", { p_year: year, p_search: search || null, p_status: validStatus, p_limit: pageSize, p_offset: (page - 1) * pageSize }),
     supabase.rpc("get_contribution_year_totals", { p_year: year }),
     supabase.rpc("get_contribution_month_status_totals", { p_year: year }),
@@ -50,9 +50,10 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
     "generation-impossible": "Les échéances mensuelles n’ont pas pu être générées.",
     "paiement-invalide": "Vérifiez le membre, la date, le montant reçu et la répartition des mois.",
     "repartition-invalide": "La répartition doit égaler le montant reçu et respecter le solde restant de chaque mois.",
+    "recouvrement-archive-invalide": "Pour un membre archivé, choisissez uniquement des échéances INR existantes, échues et encore dues ; répartissez exactement le montant reçu sans dépasser leur solde.",
     "paiement-impossible": "Le paiement n’a pas été enregistré. Vérifiez l’année, le membre et les mois sélectionnés.",
     "paiement-acces-refuse": "Votre rôle ou votre authentification renforcée ne permet pas d’enregistrer ce paiement.",
-    "paiement-membre-introuvable": "Le membre sélectionné n’est pas actif ou n’existe plus.",
+    "paiement-membre-introuvable": "Le membre sélectionné n’existe plus ou n’est pas éligible à ce recouvrement.",
     "paiement-donnees-invalides": "Les informations du paiement sont invalides. Vérifiez la date, le montant et le mode choisi.",
     "paiement-erreur-base": "Le paiement a été annulé par une erreur de configuration de la base financière. Aucune donnée n’a été enregistrée ; la correction doit être synchronisée sur Supabase.",
   };
@@ -95,7 +96,7 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
     </div>
 
     <div className="contribution-toolbox">
-      <details className="admin-card contribution-tool"><summary><CirclePlus size={19} /> Enregistrer un paiement</summary><p>Choisissez les mois et répartissez vous-même le montant reçu.</p>{eligibleMembers.length ? <ContributionPaymentForm members={eligibleMembers} initialYear={year} /> : <div className="admin-empty">Aucun membre actif n’est éligible au paiement pour cette année.</div>}</details>
+      <details className="admin-card contribution-tool" open={Boolean(params.membre)}><summary><CirclePlus size={19} /> Enregistrer un paiement</summary><p>Choisissez les mois et répartissez vous-même le montant reçu. Les membres archivés apparaissent uniquement s’ils ont une échéance échue avec un solde restant.</p>{recoveryMembersError ? <div role="alert" className="form-error">La liste des membres à recouvrer n’a pas pu être chargée. Vérifiez que la migration locale des fonctions de recouvrement est appliquée à la base de test.</div> : eligibleMembers.length ? <ContributionPaymentForm members={eligibleMembers} initialYear={year} initialMemberId={eligibleMembers.some((member) => member.id === params.membre) ? params.membre : ""} /> : <div className="admin-empty">Aucun membre ne possède d’échéance INR avec un solde à recouvrer pour cette année.</div>}</details>
       <details className="admin-card contribution-tool"><summary><RefreshCw size={19} /> Plans et échéances</summary><p>Un mandat du Bureau exécutif correspond à un plan unique couvrant ses douze mois. Les nouveaux membres éligibles sont rattachés automatiquement.</p>
         {canManagePlans && <div className="contribution-plan-create"><h3>Créer un plan pour un mandat</h3><ContributionPlanForm terms={(terms ?? []).filter((term) => term.ends_on >= localToday && !(plans ?? []).some((plan) => plan.executive_term_id === term.id))} /></div>}
         {planCards.length ? <div className="admin-list">{planCards}</div> : <div className="admin-empty">Aucun plan. Créez-en un pour le mandat concerné.</div>}
