@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowRight,
   Banknote,
   CalendarClock,
   CircleCheck,
@@ -130,6 +131,30 @@ export default async function MyContributionsPage() {
     plans.set(key, group);
   }
 
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const arrearsByPlan = [...plans.entries()].flatMap(([planId, group]) => {
+    const overdueDues = group.dues.filter((due) => !due.is_not_concerned && dateKey(due.due_on) <= today && due.remaining > 0);
+    if (!overdueDues.length) return [];
+    const term = one(group.plan?.executive_terms ?? null);
+    return [{
+      planId,
+      plan: group.plan,
+      termTitle: term?.title ?? "Mandat non renseigné",
+      dueCount: overdueDues.length,
+      totalDue: overdueDues.reduce((sum, due) => sum + due.expected, 0),
+      totalPaid: overdueDues.reduce((sum, due) => sum + due.paid, 0),
+      remaining: overdueDues.reduce((sum, due) => sum + due.remaining, 0),
+      oldestDueOn: overdueDues.reduce((oldest, due) => dateKey(due.due_on) < oldest ? dateKey(due.due_on) : oldest, dateKey(overdueDues[0].due_on)),
+    }];
+  }).sort((a, b) => a.oldestDueOn.localeCompare(b.oldestDueOn));
+  const overdueTotal = arrearsByPlan.reduce((sum, arrears) => sum + arrears.remaining, 0);
+  const overdueDueCount = arrearsByPlan.reduce((sum, arrears) => sum + arrears.dueCount, 0);
+
   const summary = dues.reduce((totals, due) => {
     totals.expected += due.expected;
     totals.paid += due.paid;
@@ -163,10 +188,21 @@ export default async function MyContributionsPage() {
       <article className="member-contribution-summary-card"><span><CircleDollarSign size={17} /> Cotisations attendues</span><strong>{formatInr(summary.expected)}</strong></article>
       <article className="member-contribution-summary-card"><span><CircleCheck size={17} /> Total payé</span><strong>{formatInr(summary.paid)}</strong></article>
       <article className="member-contribution-summary-card"><span><CalendarClock size={17} /> Reste à payer</span><strong>{formatInr(summary.remaining)}</strong></article>
+      <article className="member-contribution-summary-card"><span><Clock3 size={17} /> Dont arriérés échus</span><strong>{formatInr(overdueTotal)}</strong></article>
       <article className="member-contribution-summary-card"><span><Banknote size={17} /> Mois payés</span><strong>{summary.paidCount}</strong></article>
       <article className="member-contribution-summary-card"><span><CirclePercent size={17} /> Mois partiels</span><strong>{summary.partial}</strong></article>
       <article className="member-contribution-summary-card"><span><Clock3 size={17} /> Mois impayés</span><strong>{summary.unpaid}</strong></article>
       <article className="member-contribution-summary-card"><span><CircleMinus size={17} /> Non concernés</span><strong>{summary.not_concerned}</strong></article>
+    </section>
+
+    <section className="member-contributions-section member-arrears-section" aria-label="Mes arriérés échus">
+      <div className="member-contributions-section-heading"><div><div className="eyebrow eyebrow-green">SOLDES ÉCHUS</div><h2>Mes arriérés</h2><p>Échéances arrivées à leur date limite et encore partiellement ou totalement dues. Elles restent rattachées au plan et au mandat d’origine.</p></div></div>
+      {arrearsByPlan.length ? <div className="admin-list">{arrearsByPlan.map((arrears) => <article className="admin-list-row member-arrears-plan-row" key={arrears.planId}>
+        <div><h3>{arrears.termTitle}</h3><p>{arrears.plan?.name ?? "Plan de cotisation ADEIO"} · {arrears.dueCount} échéance(s) échue(s) · depuis le {formatFinancialDate(arrears.oldestDueOn)}</p></div>
+        <div className="member-arrears-amounts"><span>Dû {formatInr(arrears.totalDue)} · payé {formatInr(arrears.totalPaid)}</span><strong>{formatInr(arrears.remaining)} restant</strong></div>
+        <Link href={`#member-plan-${arrears.planId}`} className="text-link">Voir les échéances <ArrowRight size={14} /></Link>
+      </article>)}</div> : <div className="admin-empty">Aucun arriéré échu pour le moment. Les échéances futures ne sont pas comptées comme des arriérés.</div>}
+      <p className="member-arrears-note">Le total des arriérés est déjà inclus dans « Reste à payer » ; il n’est pas ajouté une seconde fois.</p>
     </section>
 
     <section className="member-contributions-section">
@@ -174,7 +210,7 @@ export default async function MyContributionsPage() {
       {[...plans.entries()].map(([planId, group]) => {
         const term = one(group.plan?.executive_terms ?? null);
         const orderedDues = [...group.dues].sort((a, b) => dateKey(a.period_start).localeCompare(dateKey(b.period_start)));
-        return <article className="admin-card member-contribution-plan" key={planId}>
+        return <article className="admin-card member-contribution-plan" id={`member-plan-${planId}`} key={planId}>
           <header className="member-contribution-plan-heading">
             <div><h3>{group.plan?.name ?? "Plan de cotisation ADEIO"}</h3><p>{term?.title ?? "Mandat du Bureau exécutif"} · {formatFinancialDate(group.plan?.starts_on ?? orderedDues[0].period_start)} – {formatFinancialDate(group.plan?.ends_on ?? orderedDues.at(-1)!.period_end)}</p></div>
             {group.plan?.currency_code === "INR" && group.plan.amount_inr != null && <span className="member-contribution-plan-rate">Tarif mensuel actuel : {formatInr(group.plan.amount_inr)}</span>}

@@ -1303,11 +1303,18 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .member-contributions-section { display: grid; gap: 16px; min-width: 0; }
 .member-contributions-section-heading h2, .member-contribution-history h2 { display: flex; align-items: center; gap: 9px; margin: 5px 0; font-size: 21px; }
 .member-contributions-section-heading p { margin: 4px 0 0; color: #4b5850; font-size: 14px; line-height: 1.6; }
-.member-contribution-plan { min-width: 0; padding: 0; overflow: hidden; }
+.member-contribution-plan { min-width: 0; padding: 0; overflow: hidden; scroll-margin-top: 24px; }
 .member-contribution-plan-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px clamp(16px, 2vw, 24px); border-bottom: 1px solid #e8ede9; }
 .member-contribution-plan-heading h3 { margin: 0; color: #17231a; font-size: 19px; line-height: 1.35; }
 .member-contribution-plan-heading p { margin: 6px 0 0; color: #4b5850; font-size: 14px; line-height: 1.5; }
 .member-contribution-plan-rate { flex: 0 0 auto; padding: 8px 11px; border-radius: 10px; background: #eef7f0; color: #075d3d; font-size: 14px; font-weight: 700; }
+.member-arrears-plan-row { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(190px, auto) auto; align-items: center; gap: 16px; }
+.member-arrears-plan-row > div:first-child { min-width: 0; }
+.member-arrears-plan-row h3 { margin: 0; font-size: 17px; }
+.member-arrears-plan-row p { margin: 4px 0 0; color: #526157; font-size: 14px; line-height: 1.45; }
+.member-arrears-amounts { display: grid; gap: 3px; color: #526157; font-size: 14px; }
+.member-arrears-amounts strong { color: #a23a2e; font-size: 16px; }
+.member-arrears-note { margin: -5px 0 0; color: #526157; font-size: 14px; line-height: 1.45; }
 .member-contribution-table { min-width: 900px; }
 .member-contribution-table td { vertical-align: top; white-space: normal; }
 .member-contribution-table td:first-child { min-width: 150px; }
@@ -1334,5 +1341,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 @media (max-width: 760px) {
   .member-contribution-plan-heading { align-items: flex-start; flex-direction: column; }
   .member-contribution-plan-rate { white-space: normal; }
+  .member-arrears-plan-row { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+  .member-arrears-amounts { grid-column: 1; }
+  .member-arrears-plan-row > .text-link { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
   .member-contribution-payment { flex-direction: column; }
+}
+@media (max-width: 480px) {
+  .member-arrears-plan-row { grid-template-columns: minmax(0, 1fr); }
+  .member-arrears-amounts, .member-arrears-plan-row > .text-link { grid-column: auto; grid-row: auto; }
 }
