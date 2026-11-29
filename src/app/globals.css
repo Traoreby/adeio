@@ -503,6 +503,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .member-table th { padding: 11px 10px; border-bottom: 1px solid #e8ede8; color: #526056; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .member-table td { padding: 12px 10px; border-bottom: 1px solid #edf0ed; color: #2e3932; white-space: nowrap; }
 .member-table td strong { color: #17211a; }
+.finance-operations-table { min-width: 1180px; }
+.finance-operations-table th:nth-child(2) { width: 145px; }
+.finance-operation-cell { min-width: 145px; vertical-align: middle; }
+.finance-operation-nature { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 6px 10px; line-height: 1.2; vertical-align: middle; white-space: nowrap; }
+.finance-operation-nature svg { flex: 0 0 auto; }
 .member-table .text-link { font-size: 12px; }
 .member-table td.member-card-eligibility-cell { min-width: 230px; white-space: normal; }
 .member-card-eligibility-cell > span:not(.status-chip) { color: #425047; font-size: 14px; }
