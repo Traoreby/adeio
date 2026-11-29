@@ -844,6 +844,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .arrears-collect-link { display: inline-flex; width: fit-content; min-height: 44px; align-items: center; gap: 8px; }
 .finance-stats { margin-bottom: 18px; }
 .contribution-overview { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.archive-overview { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+.archive-term-list, .archive-unlinked-plans { margin-bottom: 18px; }
+.archive-term-row > div { flex: 1 1 auto; }
+.archive-term-row > .status-chip { flex: 0 0 auto; }
+.archive-term-plans { display: grid; gap: 4px; margin-top: 8px; color: #526157; font-size: 14px; line-height: 1.45; }
+.archive-term-row > .text-link { flex: 0 0 auto; white-space: nowrap; }
 .contribution-toolbox { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0 24px; }
 .contribution-tool { min-width: 0; }
 .contribution-tool > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; color: #183d2c; font-size: 17px; font-weight: 800; }
