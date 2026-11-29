@@ -6,11 +6,11 @@ import { FinanceSubmitButton } from "@/components/finance-submit-button";
 
 type MemberOption = { id: string; member_number: string; first_name: string; last_name: string; member_status: "active" | "archived" };
 type DueMonth = { due_id: string | null; month_number: number; month_due_inr: number; month_paid_inr: number; month_remaining_inr: number; payment_status: string };
-type Props = { members: MemberOption[]; initialYear: number; initialMemberId?: string };
+type Props = { members: MemberOption[]; financialYears: number[]; initialYear: number; initialMemberId?: string };
 
 const monthNames = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 
-export function ContributionPaymentForm({ members, initialYear, initialMemberId = "" }: Props) {
+export function ContributionPaymentForm({ members, financialYears, initialYear, initialMemberId = "" }: Props) {
   const [memberId, setMemberId] = useState(initialMemberId);
   const [year, setYear] = useState(String(initialYear));
   const [months, setMonths] = useState<DueMonth[]>([]);
@@ -118,9 +118,8 @@ export function ContributionPaymentForm({ members, initialYear, initialMemberId 
     if (hidden) hidden.value = allocationJson;
   }}>
     <input type="hidden" name="allocations_json" value={allocationJson} readOnly />
-    <input type="hidden" name="financial_year" value={year} />
     <div><label htmlFor="payment-member">Membre avec un solde à recouvrer</label><select id="payment-member" name="member_id" required value={memberId} onChange={(event) => { setMemberId(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="">Choisir un membre</option>{members.map((member) => <option value={member.id} key={member.id}>{member.member_number} · {member.first_name} {member.last_name} · {member.member_status === "archived" ? "Archivé" : "Actif"}</option>)}</select>{selectedMemberIsArchived && <p className="admin-form-note">Ce membre reste archivé. Seuls ses soldes d’échéances historiques échus peuvent être encaissés ; son compte et son statut ne seront pas modifiés.</p>}</div>
-    <div className="admin-form-grid"><div><label htmlFor="payment-financial-year">Année financière</label><input id="payment-financial-year" type="number" min="1900" max="2200" required value={year} onChange={(event) => { setYear(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }} /></div><div><label htmlFor="payment-date">Date du paiement</label><input id="payment-date" name="paid_on" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /></div></div>
+    <div className="admin-form-grid"><div><label htmlFor="payment-financial-year">Année financière</label><select id="payment-financial-year" name="financial_year" required disabled={!financialYears.length} value={financialYears.includes(Number(year)) ? year : ""} onChange={(event) => { setYear(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="" disabled>{financialYears.length ? "Choisir une année" : "Aucune année active"}</option>{financialYears.map((financialYear) => <option key={financialYear} value={financialYear}>{financialYear}</option>)}</select></div><div><label htmlFor="payment-date">Date du paiement</label><input id="payment-date" name="paid_on" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /></div></div>
     <div className="admin-form-grid"><div><label htmlFor="payment-method">Mode de paiement</label><select id="payment-method" name="payment_method" required defaultValue="cash"><option value="cash">Espèces</option><option value="online">Online</option></select></div><div><label htmlFor="payment-amount">Montant total reçu (INR)</label><input id="payment-amount" name="amount_inr" type="number" min="1" max="1000000000000" step="1" required value={amountReceived} onChange={(event) => { setAmountReceived(event.target.value); setValidationError(""); }} placeholder="Ex. 1200" /></div></div>
     <fieldset className="contribution-month-picker"><legend>Mois concernés et répartition (INR)</legend>
       {loading && <p role="status">Chargement des soldes mensuels…</p>}

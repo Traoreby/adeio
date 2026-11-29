@@ -233,6 +233,8 @@ export async function recordContributionPaymentAction(formData: FormData) {
   });
   if (!parsed.success) redirect(`${path}?erreur=paiement-invalide`);
   if (parsed.data.allocations.reduce((sum, item) => sum + item.amount_inr, 0) !== parsed.data.amountInr) redirect(`${path}?erreur=repartition-invalide`);
+  const { data: activeFinancialYear, error: financialYearError } = await supabase.from("financial_years").select("year").eq("year", parsed.data.financialYear).eq("is_active", true).maybeSingle();
+  if (financialYearError || !activeFinancialYear) redirect(`${path}?annee=${parsed.data.financialYear}&erreur=annee-financiere-inactive`);
   const { data, error } = await supabase.rpc("record_contribution_payment_manual", {
     p_member_id: parsed.data.memberId,
     p_paid_on: parsed.data.paidOn,
