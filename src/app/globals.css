@@ -850,6 +850,14 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .archive-term-row > .status-chip { flex: 0 0 auto; }
 .archive-term-plans { display: grid; gap: 4px; margin-top: 8px; color: #526157; font-size: 14px; line-height: 1.45; }
 .archive-term-row > .text-link { flex: 0 0 auto; white-space: nowrap; }
+.archive-detail-heading > div:first-child { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 10px; }
+.archive-detail-heading .text-link { max-width: 100%; white-space: normal; line-height: 1.4; }
+.archive-detail-heading .eyebrow { margin: 0; }
+.archive-detail-heading h1 { margin: 0; overflow-wrap: anywhere; }
+.archive-detail-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 18px; }
+.archive-detail-nav a { display: inline-flex; min-height: 42px; align-items: center; padding: 8px 14px; border: 1px solid #dce6df; border-radius: 999px; background: #fff; color: #007d4c; font-weight: 700; text-decoration: none; }
+.archive-detail-nav a:hover, .archive-detail-nav a:focus-visible { border-color: #008450; background: #edf6f0; }
+.archive-detail-section { scroll-margin-top: 24px; }
 .contribution-toolbox { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0 24px; }
 .contribution-tool { min-width: 0; }
 .contribution-tool > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; color: #183d2c; font-size: 17px; font-weight: 800; }
