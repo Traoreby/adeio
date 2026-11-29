@@ -6,11 +6,12 @@ create or replace function public.get_finance_recovery_members(p_year integer, p
 returns table(id uuid, member_number text, first_name text, last_name text, member_status text)
 language sql stable security definer set search_path = pg_catalog, public, auth, pg_temp
 as $$
-  select m.id, m.member_number, m.first_name, m.last_name, m.status::text
+  select m.id, m.member_number, m.first_name, m.last_name,
+    case when m.status = 'former'::public.member_status then 'archived' else m.status::text end
   from public.members m
   where public.is_finance_staff()
     and p_year between 1900 and 2200
-    and m.status in ('active', 'archived')
+    and m.status in ('active'::public.member_status, 'former'::public.member_status)
     and (p_member_id is null or m.id = p_member_id)
     and exists (
       select 1
@@ -26,7 +27,7 @@ as $$
         and d.period_start >= make_date(p_year, 1, 1)
         and d.period_start < make_date(p_year + 1, 1, 1)
         and d.amount_due_inr > paid.paid_inr
-        and (m.status = 'active' or d.due_on <= (now() at time zone 'Asia/Kolkata')::date)
+        and (m.status = 'active'::public.member_status or d.due_on <= (now() at time zone 'Asia/Kolkata')::date)
     )
   order by m.last_name, m.first_name, m.member_number
   limit 500;
@@ -80,7 +81,8 @@ as $$
     group by d.id, d.member_id, d.plan_id, d.period_start, d.due_on, d.amount_due_inr
   ), rows as (
     select b.due_id, m.id as member_id, m.member_number, m.first_name, m.last_name,
-      m.status::text as member_status, b.period_start, b.due_on,
+      case when m.status = 'former'::public.member_status then 'archived' else m.status::text end as member_status,
+      b.period_start, b.due_on,
       extract(year from b.period_start)::integer as due_year,
       p.id as plan_id, p.name as plan_name, t.id as term_id, t.title as term_title,
       b.amount_due_inr,
@@ -92,10 +94,12 @@ as $$
     join public.contribution_plans p on p.id = b.plan_id
     left join public.executive_terms t on t.id = p.executive_term_id
     where public.is_finance_staff()
-      and m.status in ('active', 'archived')
+      and m.status in ('active'::public.member_status, 'former'::public.member_status)
       and b.amount_paid_inr < b.amount_due_inr
       and (p_term_id is null or t.id = p_term_id)
-      and (p_member_status is null or m.status::text = p_member_status)
+      and (p_member_status is null
+        or (p_member_status = 'archived' and m.status = 'former'::public.member_status)
+        or m.status::text = p_member_status)
       and (p_year is null or extract(year from b.period_start)::integer = p_year)
       and (coalesce(trim(p_search), '') = '' or
         concat_ws(' ', m.first_name, m.last_name, m.member_number) ilike '%' || trim(p_search) || '%')
@@ -195,7 +199,7 @@ as $$
       else greatest(0, coalesce(monthly.due_inr, 0) - coalesce(monthly.paid_inr, 0))::bigint end,
     case when monthly.id is null then 'not_generated'
       when monthly.is_not_concerned then 'not_concerned'
-      when monthly.member_status = 'archived' and monthly.due_on > (now() at time zone 'Asia/Kolkata')::date then 'not_due'
+      when monthly.member_status = 'former' and monthly.due_on > (now() at time zone 'Asia/Kolkata')::date then 'not_due'
       when monthly.paid_inr >= monthly.due_inr then 'paid'
       when monthly.paid_inr > 0 then 'partial'
       else 'unpaid' end
@@ -254,11 +258,11 @@ begin
 
   select * into member_row
   from public.members
-  where id = p_member_id and status in ('active', 'archived')
+  where id = p_member_id and status in ('active'::public.member_status, 'former'::public.member_status)
   for update;
   if not found then raise exception 'Le membre est introuvable ou ne peut pas recevoir un recouvrement.' using errcode = 'P0002'; end if;
 
-  if member_row.status = 'archived' and exists (
+  if member_row.status = 'former'::public.member_status and exists (
     select 1
     from jsonb_array_elements(p_allocations) item
     left join public.contribution_dues d
@@ -309,7 +313,7 @@ begin
     if due_row.is_not_concerned then
       raise exception 'Une échéance déclarée non concernée ne peut recevoir aucun paiement.' using errcode = '23514';
     end if;
-    if member_row.status = 'archived' and p_paid_on > (now() at time zone 'Asia/Kolkata')::date then
+    if member_row.status = 'former'::public.member_status and p_paid_on > (now() at time zone 'Asia/Kolkata')::date then
       raise exception 'La date réelle du recouvrement ne peut pas être ultérieure à aujourd’hui.' using errcode = '23514';
     end if;
     insert into public.contribution_allocations(payment_id, due_id, member_id, amount_fcfa, amount_inr)
