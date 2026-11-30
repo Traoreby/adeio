@@ -1037,6 +1037,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .system-reset-warning h2 { margin-bottom: 5px; }
 .system-reset-warning p { margin: 0; }
 .system-reset-warning-icon { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border-radius: 13px; background: #fff0dc; color: #985b0c; }
+.system-reset-admin-identity { display: flex; align-items: center; gap: 13px; border-left: 3px solid var(--adeio-green); }
+.system-reset-admin-identity > svg { flex: 0 0 auto; color: var(--adeio-green-text); }
+.system-reset-admin-identity > div { display: grid; gap: 4px; min-width: 0; }
+.system-reset-admin-identity strong { font-size: 14px; }
+.system-reset-admin-identity span { color: #4d5b52; }
+.system-reset-admin-identity code, .system-reset-auth-list code { overflow-wrap: anywhere; color: #59665e; font-size: 11px; }
 .system-reset-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
 .system-reset-card-heading h2 { margin: 5px 0; }
 .system-reset-card-heading p { margin: 5px 0 0; }
@@ -1044,8 +1050,14 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .system-reset-metric { display: flex; min-height: 82px; flex-direction: column; justify-content: space-between; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: #fbfdfb; }
 .system-reset-metric span { color: var(--muted); font-size: 12px; }
 .system-reset-metric strong { font-size: 24px; }
+.system-reset-metric small { color: var(--muted); font-size: 11px; }
 .system-reset-detail-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
 .system-reset-detail-grid h3, .system-reset-confirmation h3 { margin: 0 0 10px; font-size: 15px; }
+.system-reset-auth-list { grid-column: 1 / -1; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdfb; }
+.system-reset-auth-list ul { display: grid; max-height: 220px; gap: 8px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.system-reset-auth-list li { display: grid; gap: 3px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.system-reset-auth-list li strong { font-size: 12px; }
+.system-reset-auth-list p { margin: 0; }
 .system-reset-report, .system-reset-preserved { display: grid; gap: 0; margin: 0 0 17px; padding: 0; list-style: none; }
 .system-reset-report li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .system-reset-report li strong { flex: 0 0 auto; }

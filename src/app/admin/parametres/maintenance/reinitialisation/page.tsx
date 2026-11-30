@@ -12,5 +12,5 @@ export default async function SystemResetPage() {
   if (!user) redirect("/connexion?next=%2Fadmin%2Fparametres%2Fmaintenance%2Freinitialisation");
   if (!roles.includes("super_admin")) redirect("/admin?erreur=acces-refuse");
 
-  return <SystemResetPanel runtime={getResetRuntimeStatus()} />;
+  return <SystemResetPanel runtime={getResetRuntimeStatus()} superAdmin={{ id: user.id, email: user.email ?? null }} />;
 }

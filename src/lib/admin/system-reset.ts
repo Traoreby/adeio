@@ -67,6 +67,7 @@ export type ResetRuntimeStatus = {
 
 export type ResetInventory = {
   generatedAt: string;
+  authAccountsTotal: number;
   accountsToRemove: number;
   membersToRemove: number;
   financialRowsToRemove: number;
@@ -83,6 +84,7 @@ export type ResetAnalysis = {
   inventory: ResetInventory;
   fingerprint: string;
   targetAuthIds: string[];
+  targetAuthAccounts: { id: string; email: string | null }[];
   storageTargets: StorageTarget[];
 };
 
@@ -103,10 +105,6 @@ type ResetRun = {
 };
 
 export function getResetRuntimeStatus(): ResetRuntimeStatus {
-  if (process.env.ADEIO_SYSTEM_RESET_ENABLED !== "true") {
-    return { enabled: false, mode: "disabled", message: "La réinitialisation est désactivée par configuration serveur." };
-  }
-
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!rawUrl) return { enabled: false, mode: "disabled", message: "L’URL Supabase n’est pas configurée." };
 
@@ -118,8 +116,12 @@ export function getResetRuntimeStatus(): ResetRuntimeStatus {
   }
   const hostname = parsedUrl.hostname.toLowerCase();
 
-  if (["localhost", "127.0.0.1", "::1"].includes(hostname)) {
-    return { enabled: true, mode: "local", message: "Instance Supabase locale détectée." };
+  if (["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname)) {
+    return { enabled: true, mode: "local", message: "Cible localhost détectée. L’analyse et les actions ne peuvent joindre que cette instance locale." };
+  }
+
+  if (process.env.ADEIO_SYSTEM_RESET_ENABLED !== "true") {
+    return { enabled: false, mode: "disabled", message: "La réinitialisation des cibles distantes est désactivée par configuration serveur." };
   }
 
   const projectRef = hostname.split(".")[0];
@@ -155,11 +157,11 @@ async function exactCount(client: SupabaseClient, table: string, userId?: string
 }
 
 async function listAuthUsers(client: SupabaseClient) {
-  const users: { id: string }[] = [];
+  const users: { id: string; email: string | null }[] = [];
   for (let page = 1; page <= 1000; page += 1) {
     const { data, error } = await client.auth.admin.listUsers({ page, perPage: 100 });
     if (error) throw new Error("RESET_AUTH_INVENTORY_UNAVAILABLE");
-    const pageUsers = data.users.map((user) => ({ id: user.id }));
+    const pageUsers = data.users.map((user) => ({ id: user.id, email: user.email ?? null }));
     users.push(...pageUsers);
     if (pageUsers.length < 100) return users;
   }
@@ -223,6 +225,7 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
   }
 
   const authUserIds = authUsers.map((user) => user.id).filter((id) => id !== actorId).sort();
+  const targetAuthAccounts = authUsers.filter((user) => user.id !== actorId).map(({ id, email }) => ({ id, email })).sort((a, b) => a.id.localeCompare(b.id));
   const storageTargets: StorageTarget[] = [];
   const storageCounts: Record<string, number> = {};
   for (const bucket of BUCKETS) {
@@ -244,6 +247,7 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
     .reduce((sum, [, count]) => sum + count, 0);
   const inventory: ResetInventory = {
     generatedAt: new Date().toISOString(),
+    authAccountsTotal: authUsers.length,
     accountsToRemove: authUserIds.length,
     membersToRemove: tableCounts.members ?? 0,
     financialRowsToRemove,
@@ -268,14 +272,14 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
   const fingerprint = createHash("sha256")
     .update(JSON.stringify({ actorId, inventory: { ...inventory, generatedAt: undefined }, authUserIds, storageTargets }))
     .digest("hex");
-  return { inventory, fingerprint, targetAuthIds: authUserIds, storageTargets };
+  return { inventory, fingerprint, targetAuthIds: authUserIds, targetAuthAccounts, storageTargets };
 }
 
 export async function analyzeSystemReset(actorId: string) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
   const analysis = await buildResetAnalysis(actorId);
-  return { inventory: analysis.inventory, fingerprint: analysis.fingerprint };
+  return { inventory: analysis.inventory, fingerprint: analysis.fingerprint, targetAuthAccounts: analysis.targetAuthAccounts };
 }
 
 async function verifyPassword(actorId: string, password: string) {

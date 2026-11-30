@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, LoaderCircle, RefreshCw, ScanSearch, Shiel
 type RuntimeStatus = { enabled: boolean; mode: "local" | "production" | "disabled"; message: string };
 type Inventory = {
   generatedAt: string;
+  authAccountsTotal: number;
   accountsToRemove: number;
   membersToRemove: number;
   financialRowsToRemove: number;
@@ -16,7 +17,7 @@ type Inventory = {
   preservedItems: string[];
   warning: string;
 };
-type Analysis = { inventory: Inventory; fingerprint: string };
+type Analysis = { inventory: Inventory; fingerprint: string; targetAuthAccounts: { id: string; email: string | null }[] };
 type ResetOperation = {
   runId: string;
   status: "running" | "failed" | "completed";
@@ -65,7 +66,7 @@ const phaseLabels: Record<string, string> = {
   completed: "Terminé",
 };
 
-export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
+export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStatus; superAdmin: { id: string; email: string | null } }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [operation, setOperation] = useState<ResetOperation | null>(null);
   const [confirmationPhrase, setConfirmationPhrase] = useState("");
@@ -104,7 +105,7 @@ export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "L’analyse n’a pas pu être terminée.");
-      setAnalysis({ inventory: body.inventory, fingerprint: body.fingerprint });
+      setAnalysis({ inventory: body.inventory, fingerprint: body.fingerprint, targetAuthAccounts: body.targetAuthAccounts ?? [] });
       setMessage("Analyse terminée en lecture seule. Aucune donnée n’a été modifiée.");
       setMessageIsError(false);
     } catch (error) {
@@ -180,6 +181,11 @@ export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
       <span>{runtime.mode === "local" ? "LOCAL" : runtime.mode === "production" ? "PRODUCTION" : "BLOQUÉ"}</span>
     </section>
 
+    <section className="admin-card system-reset-admin-identity" aria-label="Compte Super Admin conservé">
+      <ShieldAlert size={19} aria-hidden="true" />
+      <div><strong>Compte Super Admin qui sera conservé</strong><span>{superAdmin.email ?? "Adresse e-mail non renseignée"}</span><code>{superAdmin.id}</code></div>
+    </section>
+
     <section className="admin-card system-reset-warning">
       <div className="system-reset-warning-icon"><AlertTriangle size={21} aria-hidden="true" /></div>
       <div><h2>Suppression définitive</h2><p>Aucune sauvegarde n’est exigée et aucune restauration ne sera garantie. Les paiements, rapports, historiques, comptes de test et fichiers concernés seront supprimés. Le compte Super Admin connecté et les éléments officiels de carte seront conservés.</p></div>
@@ -191,7 +197,7 @@ export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">OPÉRATION EN COURS</div><h2>{operation.status === "failed" ? "Réinitialisation interrompue" : "État de la réinitialisation"}</h2></div><span className={`status-chip ${operation.status === "failed" ? "draft" : ""}`}>{operation.status === "failed" ? "À reprendre" : "En cours"}</span></div>
       <p>Étape : {phaseLabels[operation.phase] ?? operation.phase}. {typeof operation.pendingTargets === "number" ? `${operation.pendingTargets} cible(s) restent à traiter.` : "Le suivi durable permet de reprendre cette opération."}</p>
       {operation.status === "failed" && <p className="admin-form-note">Aucun message de succès n’est affiché. Les étapes déjà terminées sont conservées dans le suivi.</p>}
-      {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes à supprimer" value={operation.inventory.accountsToRemove} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
+      {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes Auth recensés" value={operation.inventory.authAccountsTotal} detail={`${operation.inventory.accountsToRemove} à supprimer`} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
       <ConfirmationFields
         phrase={confirmationPhrase}
         onPhraseChange={setConfirmationPhrase}
@@ -217,12 +223,13 @@ export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
     {counts && !operation && <section className="admin-card system-reset-analysis">
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">APERÇU DE SUPPRESSION</div><h2>Données recensées</h2></div><span className="status-chip">Lecture seule</span></div>
       <div className="system-reset-metrics">
-        <Metric label="Comptes Auth à supprimer" value={counts.accountsToRemove} />
+        <Metric label="Comptes Auth recensés" value={counts.authAccountsTotal} detail={`${counts.accountsToRemove} à supprimer · 1 Super Admin à conserver`} />
         <Metric label="Fiches membres" value={counts.membersToRemove} />
         <Metric label="Lignes financières" value={counts.financialRowsToRemove} />
         <Metric label="Fichiers Storage" value={counts.storageFilesToRemove} />
       </div>
       <div className="system-reset-detail-grid">
+        {analysis && <div className="system-reset-auth-list"><h3>Comptes Auth à supprimer ({analysis.targetAuthAccounts.length})</h3>{analysis.targetAuthAccounts.length ? <ul>{analysis.targetAuthAccounts.map((account) => <li key={account.id}><strong>{account.email ?? "E-mail non renseigné"}</strong><code>{account.id}</code></li>)}</ul> : <p>Aucun autre compte Auth à supprimer.</p>}</div>}
         <div><h3>Données visées</h3><ul className="system-reset-report">{Object.entries(counts.tableCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul></div>
         <div><h3>Fichiers Storage</h3><ul className="system-reset-report">{Object.entries(counts.storageCounts).map(([bucket, count]) => <li key={bucket}><span>{["member-card-official-assets", "official-documents"].includes(bucket) ? `${bucket} · conservé` : `${bucket} · suppression prévue`}</span><strong>{count}</strong></li>)}</ul>
           <h3>Éléments conservés</h3><ul className="system-reset-preserved">{counts.preservedItems.map((item) => <li key={item}>{item}</li>)}</ul></div>
@@ -257,8 +264,8 @@ export function SystemResetPanel({ runtime }: { runtime: RuntimeStatus }) {
   </div>;
 }
 
-function Metric({ label, value }: { label: string; value: number }) {
-  return <div className="system-reset-metric"><span>{label}</span><strong>{value.toLocaleString("fr-FR")}</strong></div>;
+function Metric({ label, value, detail }: { label: string; value: number; detail?: string }) {
+  return <div className="system-reset-metric"><span>{label}</span><strong>{value.toLocaleString("fr-FR")}</strong>{detail && <small>{detail}</small>}</div>;
 }
 
 function ConfirmationFields({
