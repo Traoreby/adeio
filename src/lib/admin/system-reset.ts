@@ -149,7 +149,7 @@ async function exactCount(client: SupabaseClient, table: string, userId?: string
   let query = client.from(table).select("*", { count: "exact", head: true });
   if (userId) query = query.neq("user_id", userId);
   const { count, error } = await query;
-  if (error || count === null) throw new Error("RESET_INVENTORY_UNAVAILABLE");
+  if (error || count === null) throw new Error(`RESET_COUNT_UNAVAILABLE:${table}:${error?.code ?? "unknown"}`);
   return count;
 }
 
@@ -157,7 +157,7 @@ async function listAuthUsers(client: SupabaseClient) {
   const users: { id: string; email: string | null }[] = [];
   for (let page = 1; page <= 1000; page += 1) {
     const { data, error } = await client.auth.admin.listUsers({ page, perPage: 100 });
-    if (error) throw new Error("RESET_AUTH_INVENTORY_UNAVAILABLE");
+    if (error) throw new Error(`RESET_AUTH_INVENTORY_UNAVAILABLE:${error.code ?? "unknown"}`);
     const pageUsers = data.users.map((user) => ({ id: user.id, email: user.email ?? null }));
     users.push(...pageUsers);
     if (pageUsers.length < 100) return users;
@@ -176,7 +176,7 @@ async function listBucketObjects(client: SupabaseClient, bucket: string): Promis
         offset,
         sortBy: { column: "name", order: "asc" },
       });
-      if (error || !data) throw new Error("RESET_STORAGE_INVENTORY_UNAVAILABLE");
+      if (error || !data) throw new Error(`RESET_STORAGE_INVENTORY_UNAVAILABLE:${error?.statusCode ?? "unknown"}`);
       for (const entry of data) {
         const name = folder ? `${folder}/${entry.name}` : entry.name;
         if (entry.id === null) {
@@ -211,9 +211,9 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
   if (adminRolesError || !adminRows || adminRows.length !== 1 || adminRows[0].user_id !== actorId || actorRolesError || !actorRoles?.some((item) => item.role === "super_admin")) {
     throw new Error("RESET_SOLE_SUPER_ADMIN_CHECK_FAILED");
   }
-  if (bucketsResult.error || !bucketsResult.data) throw new Error("RESET_BUCKET_INVENTORY_UNAVAILABLE");
+  if (bucketsResult.error || !bucketsResult.data) throw new Error(`RESET_BUCKET_INVENTORY_UNAVAILABLE:${bucketsResult.error?.statusCode ?? "unknown"}`);
   const unclassifiedTables = unknownTablesResult.data?.unclassified_tables_with_data;
-  if (unknownTablesResult.error || !Array.isArray(unclassifiedTables)) throw new Error("RESET_TABLE_INVENTORY_UNAVAILABLE");
+  if (unknownTablesResult.error || !Array.isArray(unclassifiedTables)) throw new Error(`RESET_TABLE_INVENTORY_UNAVAILABLE:${unknownTablesResult.error?.code ?? "unknown"}`);
   if (unclassifiedTables.length > 0) throw new Error("RESET_UNCLASSIFIED_DATA_TABLES");
   const actualBuckets = bucketsResult.data.map((bucket) => bucket.name).sort();
   const expectedBuckets = [...BUCKETS].sort();
@@ -299,7 +299,18 @@ async function updateRun(service: SupabaseClient, runId: string, values: Record<
   if (error) throw new Error("RESET_PROGRESS_WRITE_FAILED");
 }
 
-async function advanceResetRun(service: SupabaseClient, runId: string, actorId: string) {
+type VerifyResetLease = () => Promise<void>;
+
+async function renewResetLease(service: SupabaseClient, runId: string, actorId: string, leaseToken: string) {
+  const { data, error } = await service.rpc("renew_adeio_system_reset_lock", {
+    p_run_id: runId,
+    p_actor_id: actorId,
+    p_lease_token: leaseToken,
+  });
+  if (error || data !== true) throw new Error("RESET_LOCK_LOST");
+}
+
+async function advanceResetRun(service: SupabaseClient, runId: string, actorId: string, leaseToken: string, verifyLease: VerifyResetLease) {
   const { data: run, error: runError } = await service
     .from("system_reset_runs")
     .select("id,initiated_by,preserved_super_admin_id,status,phase,inventory,deletion_counts,error_code,created_at,updated_at,completed_at")
@@ -310,8 +321,10 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
   }
 
   if (run.phase === "database_pending") {
-    const { error } = await service.rpc("purge_adeio_operational_data", { p_run_id: runId, p_actor_id: actorId });
-    if (error) throw new Error("RESET_DATABASE_PHASE_FAILED");
+    await verifyLease();
+    const { error } = await service.rpc("purge_adeio_operational_data", { p_run_id: runId, p_actor_id: actorId, p_lease_token: leaseToken });
+    if (error) throw new Error(`RESET_DATABASE_PHASE_FAILED:${error.code ?? "unknown"}`);
+    await verifyLease();
     const { error: phaseError } = await service.from("system_reset_runs").update({ phase: "storage_pending", updated_at: new Date().toISOString() }).eq("id", runId);
     if (phaseError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
   }
@@ -338,11 +351,14 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
       const group = targets.filter((item) => item.bucket_id === bucket);
       const paths = group.map((item) => item.object_name).filter((value): value is string => Boolean(value));
       if (!paths.length) continue;
+      if (!PERSONAL_DATA_BUCKET_SET.has(bucket)) throw new Error("RESET_PROTECTED_BUCKET_TARGET_REJECTED");
+      await verifyLease();
       const { error: storageError } = await service.storage.from(bucket).remove(paths);
       if (storageError) {
         await service.from("system_reset_targets").update({ status: "failed", error_code: "storage-delete-failed", updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
         throw new Error("RESET_STORAGE_PHASE_FAILED");
       }
+      await verifyLease();
       const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
       if (markError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
     }
@@ -371,18 +387,21 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
     if (error || !targets) throw new Error("RESET_TARGET_READ_FAILED");
     for (const target of targets) {
       if (!target.auth_user_id || target.auth_user_id === actorId) throw new Error("RESET_AUTH_TARGET_INVALID");
+      await verifyLease();
       const { data: authUser, error: lookupError } = await service.auth.admin.getUserById(target.auth_user_id);
       if (lookupError && lookupError.status !== 404) {
         await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-lookup-failed", updated_at: new Date().toISOString() }).eq("id", target.id);
         throw new Error("RESET_AUTH_PHASE_FAILED");
       }
       if (authUser.user) {
+        await verifyLease();
         const { error: deleteError } = await service.auth.admin.deleteUser(target.auth_user_id, false);
         if (deleteError) {
           await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-delete-failed", updated_at: new Date().toISOString() }).eq("id", target.id);
           throw new Error("RESET_AUTH_PHASE_FAILED");
         }
       }
+      await verifyLease();
       const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, updated_at: new Date().toISOString() }).eq("id", target.id);
       if (markError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
     }
@@ -403,6 +422,7 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
     .single();
   if (finalRunError || !finalRun) throw new Error("RESET_RUN_NOT_FOUND");
   if (finalRun.phase === "verifying") {
+    await verifyLease();
     const finalAnalysis = await buildResetAnalysis(actorId);
     if (finalAnalysis.inventory.accountsToRemove !== 0 || finalAnalysis.inventory.membersToRemove !== 0 || finalAnalysis.inventory.financialRowsToRemove !== 0 || finalAnalysis.inventory.storageFilesToRemove !== 0) {
       throw new Error("RESET_FINAL_VERIFICATION_FAILED");
@@ -426,9 +446,11 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
       storage_objects: totals.filter((item) => item.target_type === "storage_object").length,
     };
     const finalReport = { ...finalRun.deletion_counts, ...targetSummary };
+    await verifyLease();
     const { data: completion, error: completionError } = await service.rpc("complete_adeio_system_reset", {
       p_run_id: runId,
       p_actor_id: actorId,
+      p_lease_token: leaseToken,
       p_final_report: finalReport,
     });
     if (completionError || !completion) throw new Error("RESET_FINAL_VERIFICATION_FAILED");
@@ -488,7 +510,30 @@ export async function executeSystemReset(input: {
     p_actor_id: input.actorId,
     p_lease_token: leaseToken,
   });
-  if (lockError || acquired !== true) throw new Error("RESET_ALREADY_RUNNING");
+  if (lockError || acquired !== true) {
+    if (!input.runId) {
+      await service.from("system_reset_runs")
+        .update({ status: "failed", error_code: "RESET_LOCK_ACQUISITION_FAILED", updated_at: new Date().toISOString() })
+        .eq("id", runId)
+        .eq("initiated_by", input.actorId)
+        .eq("status", "running");
+    }
+    throw new Error("RESET_ALREADY_RUNNING");
+  }
+
+  let leaseLost = false;
+  let heartbeatInFlight: Promise<void> | null = null;
+  const verifyLease: VerifyResetLease = async () => {
+    if (leaseLost) throw new Error("RESET_LOCK_LOST");
+    await renewResetLease(service, runId!, input.actorId, leaseToken);
+  };
+  const heartbeat = setInterval(() => {
+    if (heartbeatInFlight || leaseLost) return;
+    heartbeatInFlight = renewResetLease(service, runId!, input.actorId, leaseToken)
+      .catch(() => { leaseLost = true; })
+      .finally(() => { heartbeatInFlight = null; });
+  }, 30_000);
+  heartbeat.unref?.();
 
   try {
     if (input.runId) {
@@ -506,13 +551,22 @@ export async function executeSystemReset(input: {
         .eq("status", "failed");
       if (targetError) throw new Error("RESET_RUN_RESUME_FAILED");
     }
-    return await advanceResetRun(service, runId, input.actorId);
+    return await advanceResetRun(service, runId, input.actorId, leaseToken, verifyLease);
   } catch (error) {
     const message = error instanceof Error ? error.message : "RESET_OPERATION_FAILED";
-    await service.from("system_reset_runs").update({ status: "failed", error_code: message, updated_at: new Date().toISOString() }).eq("id", runId);
+    if (!leaseLost) {
+      try {
+        await verifyLease();
+        await service.from("system_reset_runs").update({ status: "failed", error_code: message, updated_at: new Date().toISOString() }).eq("id", runId);
+      } catch {
+        // Never let a runner that lost its lease overwrite the current run state.
+      }
+    }
     const { data: failedRun } = await service.from("system_reset_runs").select("inventory,deletion_counts,phase").eq("id", runId).maybeSingle();
     return { status: "failed" as const, runId, errorCode: message, inventory: failedRun?.inventory as ResetInventory | undefined, deletionCounts: failedRun?.deletion_counts as Record<string, number> | undefined, phase: failedRun?.phase };
   } finally {
+    clearInterval(heartbeat);
+    await heartbeatInFlight;
     await service.rpc("release_adeio_system_reset_lock", { p_run_id: runId, p_lease_token: leaseToken });
   }
 }

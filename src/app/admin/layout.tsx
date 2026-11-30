@@ -10,6 +10,6 @@ export default async function AdminLayout({ children }: Readonly<{ children: Rea
   if (!user) redirect("/connexion?next=/admin");
   if (!roles.some((role) => role === "admin" || role === "super_admin")) redirect("/espace-membre?erreur=acces-refuse");
   if (profile?.must_change_password) redirect("/mot-de-passe");
-  if (!await hasRequiredMfa(supabase, user.id, profile?.mfa_enabled ?? false)) redirect("/auth/mfa?next=%2Fadmin");
+  if (!await hasRequiredMfa(supabase, user.id)) redirect("/auth/mfa?next=%2Fadmin");
   return <AdminShell email={user.email ?? "Compte ADEIO"} roles={roles}>{children}</AdminShell>;
 }

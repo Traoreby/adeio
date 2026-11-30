@@ -26,10 +26,14 @@ export const getHeaderSession = cache(async function getHeaderSession() {
 export async function hasRequiredMfa(
   supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>,
   userId: string,
-  mfaEnabled?: boolean,
 ) {
-  const enabled = mfaEnabled ?? (await supabase.from("profiles").select("mfa_enabled").eq("user_id", userId).maybeSingle()).data?.mfa_enabled;
-  if (!enabled) return true;
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("mfa_enabled")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (profileError || !profile || typeof profile.mfa_enabled !== "boolean") return false;
+  if (!profile.mfa_enabled) return true;
   const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
   return !assuranceError && assurance?.currentLevel === "aal2";
 }

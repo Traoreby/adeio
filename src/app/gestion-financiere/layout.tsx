@@ -12,6 +12,6 @@ export default async function FinanceLayout({ children }: Readonly<{ children: R
   if (!user) redirect("/connexion?next=%2Fgestion-financiere");
   if (!roles.some((role) => financeRoles.includes(role))) redirect("/espace-membre?erreur=acces-refuse");
   if (profile?.must_change_password) redirect("/mot-de-passe?next=%2Fgestion-financiere");
-  if (!await hasRequiredMfa(supabase, user.id, profile?.mfa_enabled ?? false)) redirect("/auth/mfa?next=%2Fgestion-financiere");
+  if (!await hasRequiredMfa(supabase, user.id)) redirect("/auth/mfa?next=%2Fgestion-financiere");
   return <FinanceShell email={user.email ?? "Compte ADEIO"} roles={roles}>{children}</FinanceShell>;
 }

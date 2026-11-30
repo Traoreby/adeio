@@ -101,6 +101,17 @@ export async function POST(request: Request) {
 }
 
 function analysisErrorMessage(code: string) {
+  if (code === "RESET_SERVICE_UNAVAILABLE") return "Le client Supabase serveur n’est pas configuré dans cet environnement.";
+  if (code === "RESET_ENVIRONMENT_BLOCKED") return "La cible Supabase n’est pas autorisée pour cette fonctionnalité.";
+  if (code === "RESET_AUTH_INVENTORY_TOO_LARGE") return "L’inventaire Auth dépasse la limite de pagination prévue ; aucune donnée n’a été modifiée.";
+  if (code === "RESET_STORAGE_PATH_INVALID") return "Un chemin Storage non valide a été rencontré. Aucune donnée n’a été modifiée.";
+  if (code.startsWith("RESET_COUNT_UNAVAILABLE:")) {
+    const [, table, sqlState] = code.split(":");
+    return `Impossible de compter les lignes de « ${table ?? "une table"} » (erreur ${sqlState ?? "inconnue"}). Vérifiez sa disponibilité et ses droits de lecture serveur.`;
+  }
+  if (code.startsWith("RESET_AUTH_INVENTORY_UNAVAILABLE:")) return "La liste des comptes Auth est inaccessible. Vérifiez la clé serveur Supabase et les droits Admin Auth.";
+  if (code.startsWith("RESET_TABLE_INVENTORY_UNAVAILABLE:")) return "L’inventaire SQL des tables est inaccessible. Vérifiez que la migration de classification est appliquée et que le RPC est joignable.";
+  if (code.startsWith("RESET_BUCKET_INVENTORY_UNAVAILABLE:") || code.startsWith("RESET_STORAGE_INVENTORY_UNAVAILABLE:")) return "L’inventaire Storage a échoué. Vérifiez la clé serveur et l’accès aux buckets.";
   if (code === "RESET_SOLE_SUPER_ADMIN_CHECK_FAILED") return "Le compte connecté n’est pas l’unique Super Admin identifié. L’analyse a été bloquée.";
   if (code === "RESET_UNCLASSIFIED_STORAGE_BUCKET") return "Un bucket Storage inattendu existe. Il faut le classer avant de poursuivre.";
   if (code === "RESET_STORAGE_INVENTORY_UNAVAILABLE" || code === "RESET_BUCKET_INVENTORY_UNAVAILABLE") return "L’inventaire Storage n’a pas pu être terminé.";
@@ -111,6 +122,7 @@ function analysisErrorMessage(code: string) {
 }
 
 function executionErrorStatus(code: string) {
+  if (code.startsWith("RESET_DATABASE_PHASE_FAILED:")) return 503;
   if (code === "RESET_ENVIRONMENT_BLOCKED") return 409;
   if (code === "RESET_REAUTHENTICATION_FAILED") return 403;
   if (code === "RESET_CONFIRMATION_REQUIRED" || code === "RESET_ANALYSIS_REQUIRED" || code === "RESET_ANALYSIS_STALE") return 400;
@@ -128,5 +140,7 @@ function executionErrorMessage(code: string) {
   if (code === "RESET_ALREADY_RUNNING") return "Une réinitialisation est déjà en cours. Attendez ou reprenez l’opération existante.";
   if (code === "RESET_RUN_CREATE_FAILED") return "Le suivi durable n’a pas pu être démarré. Aucune suppression n’a commencé.";
   if (code === "RESET_RUN_RESUME_FAILED") return "L’opération interrompue ne peut pas être reprise pour le moment.";
+  if (code === "RESET_LOCK_LOST") return "Le verrou de sécurité a expiré ou a été perdu. Aucun autre lot ne sera lancé ; reprenez après vérification de l’état enregistré.";
+  if (code === "RESET_PROTECTED_BUCKET_TARGET_REJECTED") return "Un fichier officiel a été rejeté des cibles de suppression. L’opération est arrêtée.";
   return "La réinitialisation n’est pas terminée. Le suivi conserve l’état partiel et permet une reprise après correction.";
 }
