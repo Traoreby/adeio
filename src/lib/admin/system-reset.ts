@@ -5,6 +5,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 export const RESET_CONFIRMATION_PHRASE = "REINITIALISER ADEIO";
+const RESET_PRODUCTION_PROJECT_REF = "hykesxrkjxmnjmwypker";
 const RESETTABLE_TABLES = [
   "contribution_allocations",
   "contribution_payments",
@@ -120,25 +121,21 @@ export function getResetRuntimeStatus(): ResetRuntimeStatus {
     return { enabled: true, mode: "local", message: "Cible localhost détectée. L’analyse et les actions ne peuvent joindre que cette instance locale." };
   }
 
-  if (process.env.ADEIO_SYSTEM_RESET_ENABLED !== "true") {
-    return { enabled: false, mode: "disabled", message: "La réinitialisation des cibles distantes est désactivée par configuration serveur." };
-  }
-
   const projectRef = hostname.split(".")[0];
-  const expectedProjectRef = process.env.ADEIO_SYSTEM_RESET_PRODUCTION_PROJECT_REF?.trim();
-  if (
-    parsedUrl.protocol === "https:" && hostname.endsWith(".supabase.co") &&
-    process.env.ADEIO_SYSTEM_RESET_ALLOW_PRODUCTION === "true" &&
-    Boolean(expectedProjectRef) &&
-    expectedProjectRef === projectRef
-  ) {
-    return { enabled: true, mode: "production", message: "Projet distant explicitement autorisé par configuration serveur." };
+  if (parsedUrl.protocol === "https:" && hostname === `${RESET_PRODUCTION_PROJECT_REF}.supabase.co` && projectRef === RESET_PRODUCTION_PROJECT_REF) {
+    if (!process.env.SUPABASE_SECRET_KEY && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return { enabled: false, mode: "disabled", message: "La cible ADEIO est reconnue, mais la clé serveur privée Supabase manque dans cet environnement." };
+    }
+    if (!process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY && !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+      return { enabled: false, mode: "disabled", message: "La clé publique Supabase nécessaire à la réauthentification manque dans cet environnement." };
+    }
+    return { enabled: true, mode: "production", message: "Projet ADEIO distant reconnu. Chaque action reste protégée par Super Admin, MFA, réauthentification et confirmation renforcée." };
   }
 
   return {
     enabled: false,
     mode: "disabled",
-    message: "Cible distante bloquée. Les analyses et réinitialisations sont réservées à l’instance locale, sauf activation de production explicitement configurée.",
+    message: "Cible distante bloquée. Seul le projet Supabase ADEIO explicitement autorisé peut utiliser cette fonctionnalité.",
   };
 }
 
