@@ -7,6 +7,7 @@ import {
   getLatestResetRun,
   getResetRuntimeStatus,
   RESET_CONFIRMATION_PHRASE,
+  validateSystemResetStart,
 } from "@/lib/admin/system-reset";
 
 export const runtime = "nodejs";
@@ -26,6 +27,14 @@ const executeSchema = z.object({
   if (value.action === "resume" && (!value.runId || value.fingerprint)) {
     context.addIssue({ code: "custom", message: "Identifiant de reprise requis." });
   }
+});
+
+const preflightSchema = z.object({
+  action: z.literal("preflight"),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  password: z.string().min(1).max(256),
+  confirmationPhrase: z.literal(RESET_CONFIRMATION_PHRASE),
+  finalConfirmation: z.literal(true),
 });
 
 function json(data: unknown, status = 200) {
@@ -74,6 +83,22 @@ export async function POST(request: Request) {
       const code = error instanceof Error ? error.message : "RESET_ANALYSIS_FAILED";
       const status = code === "RESET_SOLE_SUPER_ADMIN_CHECK_FAILED" ? 409 : 503;
       return json({ error: analysisErrorMessage(code), code }, status);
+    }
+  }
+
+  if (typeof body === "object" && body !== null && "action" in body && body.action === "preflight") {
+    const parsed = preflightSchema.safeParse(body);
+    if (!parsed.success) return json({ error: "Saisissez la phrase exacte, le mot de passe et cochez la confirmation finale." }, 400);
+    try {
+      const result = await validateSystemResetStart({
+        actorId: auth.user.id,
+        password: parsed.data.password,
+        fingerprint: parsed.data.fingerprint,
+      });
+      return json({ preflight: { ...result, reauthenticationVerified: true, mfaVerified: true } });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "RESET_PREFLIGHT_FAILED";
+      return json({ error: executionErrorMessage(code), code }, executionErrorStatus(code));
     }
   }
 
@@ -127,6 +152,7 @@ function executionErrorStatus(code: string) {
   if (code === "RESET_CONFIRMATION_REQUIRED" || code === "RESET_ANALYSIS_REQUIRED" || code === "RESET_ANALYSIS_STALE") return 400;
   if (code === "RESET_ALREADY_RUNNING") return 409;
   if (code === "RESET_RUN_CREATE_FAILED" || code === "RESET_PROGRESS_WRITE_FAILED") return 503;
+  if (code === "RESET_PREFLIGHT_STATE_UNAVAILABLE") return 503;
   return 500;
 }
 
@@ -134,6 +160,7 @@ function executionErrorMessage(code: string) {
   if (code === "RESET_ENVIRONMENT_BLOCKED") return "Cette cible n’est pas autorisée pour la réinitialisation.";
   if (code === "RESET_REAUTHENTICATION_FAILED") return "Le mot de passe n’a pas pu être vérifié. Aucune suppression n’a commencé.";
   if (code === "RESET_CONFIRMATION_REQUIRED") return "La phrase, le mot de passe et la confirmation finale sont tous requis.";
+  if (code === "RESET_PREFLIGHT_STATE_UNAVAILABLE") return "L’état du verrou et des opérations ne peut pas être vérifié. La réinitialisation reste bloquée.";
   if (code === "RESET_ANALYSIS_REQUIRED") return "L’analyse doit être lancée avant la réinitialisation.";
   if (code === "RESET_ANALYSIS_STALE") return "Les données ont changé depuis l’analyse. Relancez l’analyse avant de confirmer.";
   if (code === "RESET_ALREADY_RUNNING") return "Une réinitialisation est déjà en cours. Attendez ou reprenez l’opération existante.";

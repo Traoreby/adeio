@@ -1065,6 +1065,14 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .system-reset-preserved li::before { position: absolute; left: 0; color: var(--adeio-green-text); content: "✓"; font-weight: 800; }
 .system-reset-irreversible { padding: 12px 14px; border-left: 3px solid var(--adeio-orange); background: #fff8ee; color: #72501f !important; }
 .system-reset-confirmation { margin-top: 20px; padding: 18px; border: 1px solid #f0ddc3; border-radius: 14px; background: #fffcf8; }
+.system-reset-start-checks { margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
+.system-reset-start-checks h3 { margin: 0 0 8px; font-size: 14px; }
+.system-reset-start-checks ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.system-reset-start-checks li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.system-reset-start-checks li strong { flex: 0 0 auto; }
+.system-reset-start-checks li.is-ready strong { color: var(--adeio-green-text); }
+.system-reset-start-checks li.is-pending strong { color: #87500b; }
+.system-reset-start-checks p { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .system-reset-resume-summary { margin: 15px 0; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdfb; }
 .system-reset-resume-summary .system-reset-metrics { margin: 10px 0 4px; }
 .system-reset-resume-summary p { margin: 6px 0 0; }

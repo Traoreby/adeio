@@ -309,6 +309,28 @@ export async function analyzeSystemReset(actorId: string) {
   return { inventory: analysis.inventory, fingerprint: analysis.fingerprint, targetAuthAccounts: analysis.targetAuthAccounts };
 }
 
+export async function validateSystemResetStart(input: { actorId: string; password: string; fingerprint: string }) {
+  const env = getResetRuntimeStatus();
+  if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  if (!input.password || !/^[a-f0-9]{64}$/.test(input.fingerprint)) throw new Error("RESET_CONFIRMATION_REQUIRED");
+  if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
+
+  const analysis = await buildResetAnalysis(input.actorId);
+  if (analysis.fingerprint !== input.fingerprint) throw new Error("RESET_ANALYSIS_STALE");
+
+  const service = requireServiceClient();
+  const [{ data: runs, error: runsError }, { data: lock, error: lockError }] = await Promise.all([
+    service.from("system_reset_runs").select("id,status").in("status", ["running", "failed"]).limit(1),
+    service.from("system_reset_locks").select("run_id,lease_expires_at").eq("lock_id", 1).maybeSingle(),
+  ]);
+  if (runsError || lockError) throw new Error("RESET_PREFLIGHT_STATE_UNAVAILABLE");
+  if (runs?.length || (lock?.lease_expires_at && Date.parse(lock.lease_expires_at) > Date.now())) {
+    throw new Error("RESET_ALREADY_RUNNING");
+  }
+
+  return { fingerprint: analysis.fingerprint, lockAvailable: true, noOperationInProgress: true };
+}
+
 async function verifyPassword(actorId: string, password: string) {
   const service = requireServiceClient();
   const { data: account, error: accountError } = await service.auth.admin.getUserById(actorId);

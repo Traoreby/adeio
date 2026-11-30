@@ -19,6 +19,13 @@ type Inventory = {
   warning: string;
 };
 type Analysis = { inventory: Inventory; fingerprint: string; targetAuthAccounts: { id: string; email: string | null }[] };
+type StartPreflight = {
+  fingerprint: string;
+  reauthenticationVerified: boolean;
+  mfaVerified: boolean;
+  lockAvailable: boolean;
+  noOperationInProgress: boolean;
+};
 type ResetOperation = {
   runId: string;
   status: "running" | "failed" | "completed";
@@ -82,6 +89,7 @@ const phaseLabels: Record<string, string> = {
 export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStatus; superAdmin: { id: string; email: string | null } }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [operation, setOperation] = useState<ResetOperation | null>(null);
+  const [startPreflight, setStartPreflight] = useState<StartPreflight | null>(null);
   const [confirmationPhrase, setConfirmationPhrase] = useState("");
   const [password, setPassword] = useState("");
   const [finalConfirmation, setFinalConfirmation] = useState(false);
@@ -106,6 +114,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
 
   async function analyze() {
     setBusy(true);
+    setStartPreflight(null);
     setMessage("");
     setMessageIsError(false);
     setOperation(null);
@@ -123,6 +132,37 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       setMessageIsError(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "L’analyse n’a pas pu être terminée.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function validateStart() {
+    if (!analysis) return;
+    setBusy(true);
+    setStartPreflight(null);
+    setMessage("");
+    setMessageIsError(false);
+    try {
+      const response = await fetch("/api/admin/system-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "preflight",
+          fingerprint: analysis.fingerprint,
+          password,
+          confirmationPhrase,
+          finalConfirmation,
+        }),
+        cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Les contrôles préalables ont échoué.");
+      setStartPreflight(body.preflight as StartPreflight);
+      setMessage("Réauthentification, MFA, inventaire et verrou vérifiés. Aucune suppression n’a été lancée.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Les contrôles préalables ont échoué.");
       setMessageIsError(true);
     } finally {
       setBusy(false);
@@ -159,6 +199,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         inventory: body.inventory,
       });
       setAnalysis(null);
+      setStartPreflight(null);
       setPassword("");
       setConfirmationPhrase("");
       setFinalConfirmation(false);
@@ -176,7 +217,20 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     }
   }
 
-  const canStart = Boolean(analysis && confirmationPhrase === "REINITIALISER ADEIO" && password && finalConfirmation && !busy);
+  const preflightMatchesAnalysis = Boolean(analysis && startPreflight?.fingerprint === analysis.fingerprint);
+  const startConditions = [
+    { label: "Analyse préalable présente et à jour", ready: Boolean(analysis && !operation && preflightMatchesAnalysis) },
+    { label: "Phrase exacte REINITIALISER ADEIO", ready: confirmationPhrase === "REINITIALISER ADEIO" },
+    { label: "Mot de passe renseigné", ready: password.length > 0 },
+    { label: "Mot de passe du Super Admin vérifié", ready: Boolean(preflightMatchesAnalysis && startPreflight?.reauthenticationVerified) },
+    { label: "Contrôle MFA validé côté serveur", ready: Boolean(preflightMatchesAnalysis && startPreflight?.mfaVerified) },
+    { label: "Confirmation définitive cochée", ready: finalConfirmation },
+    { label: "Verrou disponible", ready: Boolean(preflightMatchesAnalysis && startPreflight?.lockAvailable) },
+    { label: "Aucune autre opération en cours", ready: Boolean(!operation && preflightMatchesAnalysis && startPreflight?.noOperationInProgress) },
+    { label: "Cible autorisée", ready: runtime.enabled },
+  ];
+  const canValidateStart = Boolean(analysis && !operation && runtime.enabled && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
+  const canStart = startConditions.every((condition) => condition.ready) && !busy;
   const canResume = Boolean(operation && operation.status !== "completed" && confirmationPhrase === "REINITIALISER ADEIO" && password && finalConfirmation && !busy);
 
   return <div className="system-reset-page">
@@ -215,7 +269,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         phrase={confirmationPhrase}
         onPhraseChange={setConfirmationPhrase}
         password={password}
-        onPasswordChange={setPassword}
+        onPasswordChange={(value) => { setPassword(value); setStartPreflight(null); }}
         finalConfirmation={finalConfirmation}
         onFinalConfirmationChange={setFinalConfirmation}
         disabled={busy}
@@ -257,11 +311,22 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
           phrase={confirmationPhrase}
           onPhraseChange={setConfirmationPhrase}
           password={password}
-          onPasswordChange={setPassword}
+          onPasswordChange={(value) => { setPassword(value); setStartPreflight(null); }}
           finalConfirmation={finalConfirmation}
           onFinalConfirmationChange={setFinalConfirmation}
           disabled={busy}
         />
+        <div className="system-reset-start-checks" aria-live="polite" aria-label="Conditions avant activation du bouton">
+          <h3>Conditions d’activation</h3>
+          <ul>{startConditions.map((condition) => <li className={condition.ready ? "is-ready" : "is-pending"} key={condition.label}>
+            <span>{condition.label}</span><strong>{condition.ready ? "Validé" : "À vérifier"}</strong>
+          </li>)}</ul>
+          <p>La vérification préalable confirme le mot de passe, le MFA, l’absence d’une opération concurrente et la validité de l’inventaire. Elle ne lance aucune suppression.</p>
+        </div>
+        <button className="admin-submit" type="button" disabled={!canValidateStart} onClick={() => void validateStart()}>
+          {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ShieldAlert size={17} />}
+          Vérifier les conditions de sécurité
+        </button>
         <button className="admin-submit danger-submit" type="button" disabled={!canStart} onClick={() => void submitReset()}>
           {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ShieldAlert size={17} />}
           Réinitialiser complètement ADEIO
