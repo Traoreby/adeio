@@ -90,6 +90,8 @@ const phaseLabels: Record<string, string> = {
 export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStatus; superAdmin: { id: string; email: string | null } }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [operation, setOperation] = useState<ResetOperation | null>(null);
+  const [operationStatusLoaded, setOperationStatusLoaded] = useState(false);
+  const [operationLoadError, setOperationLoadError] = useState("");
   const [startPreflight, setStartPreflight] = useState<StartPreflight | null>(null);
   const [confirmationPhrase, setConfirmationPhrase] = useState("");
   const [password, setPassword] = useState("");
@@ -104,11 +106,20 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     void fetch("/api/admin/system-reset", { cache: "no-store" })
       .then(async (response) => ({ response, body: await response.json() }))
       .then(({ response, body }) => {
-        if (cancelled || !response.ok || !body.run) return;
-        const run = body.run as ResetOperation;
-        setOperation(run);
+        if (cancelled) return;
+        setOperationStatusLoaded(true);
+        if (!response.ok) {
+          setOperationLoadError(body.error ?? "L’état de l’opération interrompue n’a pas pu être chargé.");
+          return;
+        }
+        setOperationLoadError("");
+        setOperation((body.run as ResetOperation | null) ?? null);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (cancelled) return;
+        setOperationStatusLoaded(true);
+        setOperationLoadError("L’état de l’opération interrompue n’a pas pu être chargé. Réessayez avant de continuer.");
+      });
     return () => { cancelled = true; };
   }, []);
 
@@ -173,6 +184,20 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         cache: "no-store",
       });
       const body = await response.json();
+      if (!response.ok && body.code === "RESET_RESUME_REQUIRED") {
+        const stateResponse = await fetch("/api/admin/system-reset", { cache: "no-store" });
+        const stateBody = await stateResponse.json();
+        if (!stateResponse.ok || !stateBody.run) {
+          throw new Error("Le serveur a détecté une opération interrompue, mais son suivi n’a pas pu être chargé. Rechargez la page et réessayez.");
+        }
+        setOperation(stateBody.run as ResetOperation);
+        setOperationStatusLoaded(true);
+        setOperationLoadError("");
+        setStartPreflight(null);
+        setMessage("L’opération interrompue a été retrouvée. Son suivi est affiché; utilisez le parcours « Reprendre ».");
+        setMessageIsError(false);
+        return;
+      }
       if (!response.ok) throw new Error(body.error ?? "Les contrôles préalables ont échoué.");
       setStartPreflight(body.preflight as StartPreflight);
       setMessage("Réauthentification, MFA, inventaire et verrou vérifiés. Aucune suppression n’a été lancée.");
@@ -252,9 +277,10 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     { label: "Aucune autre opération en cours", ready: Boolean(preflightMatchesAnalysis && startPreflight?.noOperationInProgress) },
     { label: "Cible autorisée", ready: runtime.enabled },
   ];
-  const canValidateStart = Boolean(analysisFresh && operation?.status !== "completed" && runtime.enabled && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
-  const canStart = Boolean(!operation && startConditions.every((condition) => condition.ready) && !busy);
+  const canValidateStart = Boolean(operationStatusLoaded && !operationLoadError && analysisFresh && operation?.status !== "completed" && runtime.enabled && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
+  const canStart = Boolean(operationStatusLoaded && !operationLoadError && !operation && startConditions.every((condition) => condition.ready) && !busy);
   const canResume = Boolean(operation && operation.status !== "completed" && analysis && startConditions.every((condition) => condition.ready) && !busy);
+  const resumeBlockers = startConditions.filter((condition) => !condition.ready).map((condition) => condition.label);
 
   return <div className="system-reset-page">
     <div className="admin-page-heading">
@@ -282,6 +308,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     </section>
 
     {message && <p role={messageIsError ? "alert" : "status"} className={messageIsError ? "form-error" : "form-success"}>{message}</p>}
+    {operationLoadError && <p role="alert" className="form-error">{operationLoadError} <button className="text-button" type="button" onClick={() => window.location.reload()}>Recharger l’état</button></p>}
 
     {operation && operation.status !== "completed" && <section className="admin-card system-reset-progress">
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">OPÉRATION EN COURS</div><h2>{operation.status === "failed" ? "Réinitialisation interrompue" : "État de la réinitialisation"}</h2></div><span className={`status-chip ${operation.status === "failed" ? "draft" : ""}`}>{operation.status === "failed" ? "À reprendre" : "En cours"}</span></div>
@@ -325,6 +352,13 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
           {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ShieldAlert size={17} />}
           Vérifier les conditions de reprise
         </button>
+        <p className="admin-form-note" role="status">
+          {canResume
+            ? "Tous les contrôles sont validés. Vous pouvez maintenant cliquer sur « Reprendre la réinitialisation »."
+            : resumeBlockers.length
+              ? `« Reprendre » reste désactivé. À compléter : ${resumeBlockers.join(" ; ")}. Après toute modification, relancez la vérification des conditions de reprise.`
+              : "La vérification serveur est en cours."}
+        </p>
       </>}
       <button className="admin-submit danger-submit" type="button" disabled={!canResume} onClick={() => void submitReset(true)}>
         {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <RefreshCw size={17} />}
