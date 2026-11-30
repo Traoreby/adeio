@@ -1,10 +1,11 @@
 import "server-only";
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 export const RESET_CONFIRMATION_PHRASE = "REINITIALISER ADEIO";
+const RESET_ANALYSIS_MAX_AGE_MS = 3 * 60 * 1000;
 const RESET_PRODUCTION_PROJECT_REF = "hykesxrkjxmnjmwypker";
 const RESETTABLE_TABLES = [
   "contribution_allocations",
@@ -306,13 +307,57 @@ export async function analyzeSystemReset(actorId: string) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
   const analysis = await buildResetAnalysis(actorId);
-  return { inventory: analysis.inventory, fingerprint: analysis.fingerprint, targetAuthAccounts: analysis.targetAuthAccounts };
+  return {
+    inventory: analysis.inventory,
+    fingerprint: analysis.fingerprint,
+    analysisToken: issueAnalysisToken(actorId, analysis.fingerprint),
+    targetAuthAccounts: analysis.targetAuthAccounts,
+  };
 }
 
-export async function validateSystemResetStart(input: { actorId: string; password: string; fingerprint: string }) {
+function analysisSigningKey() {
+  const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) throw new Error("RESET_SERVICE_UNAVAILABLE");
+  return key;
+}
+
+function issueAnalysisToken(actorId: string, fingerprint: string) {
+  const payload = Buffer.from(JSON.stringify({ actorId, fingerprint, issuedAt: Date.now(), nonce: randomUUID() })).toString("base64url");
+  const signature = createHmac("sha256", analysisSigningKey()).update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+
+function assertFreshAnalysisToken(actorId: string, fingerprint: string, token: string) {
+  const [payload, suppliedSignature, ...extra] = token.split(".");
+  if (!payload || !suppliedSignature || extra.length) throw new Error("RESET_ANALYSIS_REQUIRED");
+  const expectedSignature = createHmac("sha256", analysisSigningKey()).update(payload).digest();
+  let actualSignature: Buffer;
+  try {
+    actualSignature = Buffer.from(suppliedSignature, "base64url");
+  } catch {
+    throw new Error("RESET_ANALYSIS_REQUIRED");
+  }
+  if (actualSignature.length !== expectedSignature.length || !timingSafeEqual(actualSignature, expectedSignature)) {
+    throw new Error("RESET_ANALYSIS_REQUIRED");
+  }
+
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { actorId?: unknown; fingerprint?: unknown; issuedAt?: unknown };
+    const age = Date.now() - Number(claims.issuedAt);
+    if (claims.actorId !== actorId || claims.fingerprint !== fingerprint || !Number.isFinite(age) || age < 0 || age > RESET_ANALYSIS_MAX_AGE_MS) {
+      throw new Error("RESET_ANALYSIS_STALE");
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === "RESET_ANALYSIS_STALE") throw error;
+    throw new Error("RESET_ANALYSIS_REQUIRED");
+  }
+}
+
+export async function validateSystemResetStart(input: { actorId: string; password: string; fingerprint: string; analysisToken: string }) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
   if (!input.password || !/^[a-f0-9]{64}$/.test(input.fingerprint)) throw new Error("RESET_CONFIRMATION_REQUIRED");
+  assertFreshAnalysisToken(input.actorId, input.fingerprint, input.analysisToken);
   if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
 
   const analysis = await buildResetAnalysis(input.actorId);
@@ -329,6 +374,44 @@ export async function validateSystemResetStart(input: { actorId: string; passwor
   }
 
   return { fingerprint: analysis.fingerprint, lockAvailable: true, noOperationInProgress: true };
+}
+
+export async function validateSystemResetResume(input: { actorId: string; password: string; fingerprint: string; analysisToken: string; runId: string }) {
+  const env = getResetRuntimeStatus();
+  if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  if (!input.password || !/^[a-f0-9]{64}$/.test(input.fingerprint)) throw new Error("RESET_CONFIRMATION_REQUIRED");
+  assertFreshAnalysisToken(input.actorId, input.fingerprint, input.analysisToken);
+  if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
+
+  const analysis = await buildResetAnalysis(input.actorId);
+  if (analysis.fingerprint !== input.fingerprint) throw new Error("RESET_ANALYSIS_STALE");
+
+  const service = requireServiceClient();
+  const [runResult, runsResult, lockResult] = await Promise.all([
+    service.from("system_reset_runs")
+      .select("id,initiated_by,preserved_super_admin_id,status,phase")
+      .eq("id", input.runId)
+      .maybeSingle(),
+    service.from("system_reset_runs")
+      .select("id,status")
+      .in("status", ["running", "failed"]),
+    service.from("system_reset_locks")
+      .select("run_id,lease_expires_at")
+      .eq("lock_id", 1)
+      .maybeSingle(),
+  ]);
+  if (runResult.error || runsResult.error || lockResult.error) throw new Error("RESET_PREFLIGHT_STATE_UNAVAILABLE");
+
+  const run = runResult.data;
+  if (!run || run.initiated_by !== input.actorId || run.preserved_super_admin_id !== input.actorId || !["failed", "running"].includes(run.status)) {
+    throw new Error("RESET_RUN_RESUME_FAILED");
+  }
+  if (runsResult.data?.some((item) => item.id !== input.runId)) throw new Error("RESET_ALREADY_RUNNING");
+  if (lockResult.data?.lease_expires_at && Date.parse(lockResult.data.lease_expires_at) > Date.now()) {
+    throw new Error("RESET_ALREADY_RUNNING");
+  }
+
+  return { fingerprint: analysis.fingerprint, runId: input.runId, lockAvailable: true, noOperationInProgress: true };
 }
 
 async function verifyPassword(actorId: string, password: string) {
@@ -531,6 +614,7 @@ export async function executeSystemReset(input: {
   confirmationPhrase: string;
   finalConfirmation: boolean;
   fingerprint?: string;
+  analysisToken: string;
   runId?: string;
 }) {
   const env = getResetRuntimeStatus();
@@ -538,14 +622,16 @@ export async function executeSystemReset(input: {
   if (input.confirmationPhrase !== RESET_CONFIRMATION_PHRASE || input.finalConfirmation !== true || input.password.length < 1) {
     throw new Error("RESET_CONFIRMATION_REQUIRED");
   }
+  if (!input.fingerprint) throw new Error("RESET_ANALYSIS_REQUIRED");
+  assertFreshAnalysisToken(input.actorId, input.fingerprint, input.analysisToken);
   if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
 
   const service = requireServiceClient();
   let runId = input.runId;
+  const analysis = await buildResetAnalysis(input.actorId);
+  if (analysis.fingerprint !== input.fingerprint) throw new Error("RESET_ANALYSIS_STALE");
+
   if (!runId) {
-    if (!input.fingerprint) throw new Error("RESET_ANALYSIS_REQUIRED");
-    const analysis = await buildResetAnalysis(input.actorId);
-    if (analysis.fingerprint !== input.fingerprint) throw new Error("RESET_ANALYSIS_STALE");
     const { data: run, error } = await service.rpc("create_adeio_system_reset_run", {
       p_actor_id: input.actorId,
       p_inventory: analysis.inventory,
@@ -554,6 +640,16 @@ export async function executeSystemReset(input: {
     });
     if (error || typeof run !== "string") throw new Error("RESET_RUN_CREATE_FAILED");
     runId = run;
+  } else {
+    const { data: run, error: runError } = await service
+      .from("system_reset_runs")
+      .select("id,initiated_by,preserved_super_admin_id,status")
+      .eq("id", runId)
+      .maybeSingle();
+    if (runError) throw new Error("RESET_PREFLIGHT_STATE_UNAVAILABLE");
+    if (!run || run.initiated_by !== input.actorId || run.preserved_super_admin_id !== input.actorId || !["failed", "running"].includes(run.status)) {
+      throw new Error("RESET_RUN_RESUME_FAILED");
+    }
   }
 
   const leaseToken = randomUUID();

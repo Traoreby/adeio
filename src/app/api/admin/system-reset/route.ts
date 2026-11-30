@@ -8,6 +8,7 @@ import {
   getResetRuntimeStatus,
   RESET_CONFIRMATION_PHRASE,
   validateSystemResetStart,
+  validateSystemResetResume,
 } from "@/lib/admin/system-reset";
 
 export const runtime = "nodejs";
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
 const executeSchema = z.object({
   action: z.enum(["execute", "resume"]),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  analysisToken: z.string().min(20).max(2048),
   runId: z.string().uuid().optional(),
   password: z.string().min(1).max(256),
   confirmationPhrase: z.string().max(100),
@@ -24,14 +26,16 @@ const executeSchema = z.object({
   if (value.action === "execute" && (!value.fingerprint || value.runId)) {
     context.addIssue({ code: "custom", message: "Analyse préalable requise." });
   }
-  if (value.action === "resume" && (!value.runId || value.fingerprint)) {
-    context.addIssue({ code: "custom", message: "Identifiant de reprise requis." });
+  if (value.action === "resume" && (!value.runId || !value.fingerprint)) {
+    context.addIssue({ code: "custom", message: "Analyse fraîche et identifiant de reprise requis." });
   }
 });
 
 const preflightSchema = z.object({
   action: z.literal("preflight"),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  analysisToken: z.string().min(20).max(2048),
+  runId: z.string().uuid().optional(),
   password: z.string().min(1).max(256),
   confirmationPhrase: z.literal(RESET_CONFIRMATION_PHRASE),
   finalConfirmation: z.literal(true),
@@ -90,11 +94,20 @@ export async function POST(request: Request) {
     const parsed = preflightSchema.safeParse(body);
     if (!parsed.success) return json({ error: "Saisissez la phrase exacte, le mot de passe et cochez la confirmation finale." }, 400);
     try {
-      const result = await validateSystemResetStart({
-        actorId: auth.user.id,
-        password: parsed.data.password,
-        fingerprint: parsed.data.fingerprint,
-      });
+      const result = parsed.data.runId
+        ? await validateSystemResetResume({
+            actorId: auth.user.id,
+            password: parsed.data.password,
+            fingerprint: parsed.data.fingerprint,
+            analysisToken: parsed.data.analysisToken,
+            runId: parsed.data.runId,
+          })
+        : await validateSystemResetStart({
+            actorId: auth.user.id,
+            password: parsed.data.password,
+            fingerprint: parsed.data.fingerprint,
+            analysisToken: parsed.data.analysisToken,
+          });
       return json({ preflight: { ...result, reauthenticationVerified: true, mfaVerified: true } });
     } catch (error) {
       const code = error instanceof Error ? error.message : "RESET_PREFLIGHT_FAILED";
@@ -103,7 +116,7 @@ export async function POST(request: Request) {
   }
 
   const parsed = executeSchema.safeParse(body);
-  if (!parsed.success) return json({ error: "Confirmez l’analyse et tous les contrôles obligatoires." }, 400);
+  if (!parsed.success) return json({ error: "Une analyse signée de moins de trois minutes, le mot de passe, la phrase exacte et la confirmation finale sont requis. Pour une reprise, l’identifiant de l’opération est également requis." }, 400);
   if (parsed.data.confirmationPhrase !== RESET_CONFIRMATION_PHRASE) {
     return json({ error: `Saisissez exactement « ${RESET_CONFIRMATION_PHRASE} » pour confirmer.` }, 400);
   }
@@ -115,8 +128,9 @@ export async function POST(request: Request) {
       password,
       confirmationPhrase,
       finalConfirmation,
+      analysisToken: parsed.data.analysisToken,
       ...(action === "execute" && fingerprint ? { fingerprint } : {}),
-      ...(action === "resume" && runId ? { runId } : {}),
+      ...(action === "resume" && runId && fingerprint ? { runId, fingerprint } : {}),
     });
     return json({ runtime: runtimeStatus, ...result });
   } catch (error) {
@@ -150,6 +164,7 @@ function executionErrorStatus(code: string) {
   if (code === "RESET_ENVIRONMENT_BLOCKED") return 409;
   if (code === "RESET_REAUTHENTICATION_FAILED") return 403;
   if (code === "RESET_CONFIRMATION_REQUIRED" || code === "RESET_ANALYSIS_REQUIRED" || code === "RESET_ANALYSIS_STALE") return 400;
+  if (code === "RESET_RUN_RESUME_FAILED") return 409;
   if (code === "RESET_ALREADY_RUNNING") return 409;
   if (code === "RESET_RUN_CREATE_FAILED" || code === "RESET_PROGRESS_WRITE_FAILED") return 503;
   if (code === "RESET_PREFLIGHT_STATE_UNAVAILABLE") return 503;

@@ -18,9 +18,10 @@ type Inventory = {
   preservedItems: string[];
   warning: string;
 };
-type Analysis = { inventory: Inventory; fingerprint: string; targetAuthAccounts: { id: string; email: string | null }[] };
+type Analysis = { inventory: Inventory; fingerprint: string; analysisToken: string; targetAuthAccounts: { id: string; email: string | null }[] };
 type StartPreflight = {
   fingerprint: string;
+  runId?: string;
   reauthenticationVerified: boolean;
   mfaVerified: boolean;
   lockAvailable: boolean;
@@ -96,6 +97,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [messageIsError, setMessageIsError] = useState(false);
+  const [analysisExpired, setAnalysisExpired] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,14 +112,25 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (!analysis) return;
+    const remainingMs = Math.max(0, 3 * 60 * 1000 - (Date.now() - Date.parse(analysis.inventory.generatedAt)));
+    const timer = window.setTimeout(() => setAnalysisExpired(true), remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [analysis]);
+
   const counts = analysis?.inventory ?? operation?.inventory ?? null;
 
   async function analyze() {
     setBusy(true);
+    setAnalysis(null);
+    setAnalysisExpired(false);
     setStartPreflight(null);
+    setConfirmationPhrase("");
+    setPassword("");
+    setFinalConfirmation(false);
     setMessage("");
     setMessageIsError(false);
-    setOperation(null);
     try {
       const response = await fetch("/api/admin/system-reset", {
         method: "POST",
@@ -127,7 +140,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "L’analyse n’a pas pu être terminée.");
-      setAnalysis({ inventory: body.inventory, fingerprint: body.fingerprint, targetAuthAccounts: body.targetAuthAccounts ?? [] });
+      setAnalysis({ inventory: body.inventory, fingerprint: body.fingerprint, analysisToken: body.analysisToken, targetAuthAccounts: body.targetAuthAccounts ?? [] });
       setMessage("Analyse terminée en lecture seule. Aucune donnée n’a été modifiée.");
       setMessageIsError(false);
     } catch (error) {
@@ -151,6 +164,8 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         body: JSON.stringify({
           action: "preflight",
           fingerprint: analysis.fingerprint,
+          analysisToken: analysis.analysisToken,
+          ...(operation ? { runId: operation.runId } : {}),
           password,
           confirmationPhrase,
           finalConfirmation,
@@ -170,7 +185,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   }
 
   async function submitReset(resume = false) {
-    if (!analysis && !resume) return;
+    if (!analysis || !analysisFresh || (resume && (!operation || !preflightMatchesAnalysis))) return;
     setBusy(true);
     setMessage("");
     setMessageIsError(false);
@@ -180,7 +195,9 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: resume ? "resume" : "execute",
-          ...(resume ? { runId: operation?.runId } : { fingerprint: analysis?.fingerprint }),
+          fingerprint: analysis.fingerprint,
+          analysisToken: analysis.analysisToken,
+          ...(resume ? { runId: operation?.runId } : {}),
           password,
           confirmationPhrase,
           finalConfirmation,
@@ -217,21 +234,27 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     }
   }
 
-  const preflightMatchesAnalysis = Boolean(analysis && startPreflight?.fingerprint === analysis.fingerprint);
+  const analysisFresh = Boolean(analysis && !analysisExpired);
+  const preflightMatchesAnalysis = Boolean(
+    analysis
+    && analysisFresh
+    && startPreflight?.fingerprint === analysis.fingerprint
+    && (startPreflight.runId ?? null) === (operation?.runId ?? null),
+  );
   const startConditions = [
-    { label: "Analyse préalable présente et à jour", ready: Boolean(analysis && !operation && preflightMatchesAnalysis) },
+    { label: "Analyse fraîche (moins de 3 minutes) et toujours valide", ready: Boolean(analysisFresh && preflightMatchesAnalysis) },
     { label: "Phrase exacte REINITIALISER ADEIO", ready: confirmationPhrase === "REINITIALISER ADEIO" },
     { label: "Mot de passe renseigné", ready: password.length > 0 },
     { label: "Mot de passe du Super Admin vérifié", ready: Boolean(preflightMatchesAnalysis && startPreflight?.reauthenticationVerified) },
     { label: "Contrôle MFA validé côté serveur", ready: Boolean(preflightMatchesAnalysis && startPreflight?.mfaVerified) },
     { label: "Confirmation définitive cochée", ready: finalConfirmation },
     { label: "Verrou disponible", ready: Boolean(preflightMatchesAnalysis && startPreflight?.lockAvailable) },
-    { label: "Aucune autre opération en cours", ready: Boolean(!operation && preflightMatchesAnalysis && startPreflight?.noOperationInProgress) },
+    { label: "Aucune autre opération en cours", ready: Boolean(preflightMatchesAnalysis && startPreflight?.noOperationInProgress) },
     { label: "Cible autorisée", ready: runtime.enabled },
   ];
-  const canValidateStart = Boolean(analysis && !operation && runtime.enabled && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
-  const canStart = startConditions.every((condition) => condition.ready) && !busy;
-  const canResume = Boolean(operation && operation.status !== "completed" && confirmationPhrase === "REINITIALISER ADEIO" && password && finalConfirmation && !busy);
+  const canValidateStart = Boolean(analysisFresh && operation?.status !== "completed" && runtime.enabled && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
+  const canStart = Boolean(!operation && startConditions.every((condition) => condition.ready) && !busy);
+  const canResume = Boolean(operation && operation.status !== "completed" && analysis && startConditions.every((condition) => condition.ready) && !busy);
 
   return <div className="system-reset-page">
     <div className="admin-page-heading">
@@ -265,15 +288,44 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       <p>Étape : {phaseLabels[operation.phase] ?? operation.phase}. {typeof operation.pendingTargets === "number" ? `${operation.pendingTargets} cible(s) restent à traiter.` : "Le suivi durable permet de reprendre cette opération."}</p>
       {operation.status === "failed" && <p className="admin-form-note">Aucun message de succès n’est affiché. Les étapes déjà terminées sont conservées dans le suivi.</p>}
       {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes Auth recensés" value={operation.inventory.authAccountsTotal} detail={`${operation.inventory.accountsToRemove} à supprimer`} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
-      <ConfirmationFields
-        phrase={confirmationPhrase}
-        onPhraseChange={setConfirmationPhrase}
-        password={password}
-        onPasswordChange={(value) => { setPassword(value); setStartPreflight(null); }}
-        finalConfirmation={finalConfirmation}
-        onFinalConfirmationChange={setFinalConfirmation}
-        disabled={busy}
-      />
+      {!analysis ? <div className="system-reset-resume-preflight">
+        <p>Une analyse fraîche de l’état actuel est obligatoire avant chaque reprise. L’analyse ne modifie aucune donnée.</p>
+        <button className="admin-submit" type="button" disabled={!runtime.enabled || busy} onClick={() => void analyze()}>
+          {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
+          Analyser l’état actuel avant reprise
+        </button>
+      </div> : <>
+        <div className="system-reset-resume-summary" role="status">
+          <strong>Analyse fraîche de l’état actuel</strong>
+          <div className="system-reset-metrics">
+            <Metric label="Comptes Auth recensés" value={analysis.inventory.authAccountsTotal} detail={`${analysis.inventory.accountsToRemove} à supprimer`} />
+            <Metric label="Fiches membres" value={analysis.inventory.membersToRemove} />
+            <Metric label="Lignes financières" value={analysis.inventory.financialRowsToRemove} />
+            <Metric label="Cibles restantes" value={operation.pendingTargets ?? 0} />
+          </div>
+          <p>Analyse du {new Date(analysis.inventory.generatedAt).toLocaleString("fr-FR")}. Les données seront revérifiées côté serveur juste avant la reprise.</p>
+        </div>
+        <ConfirmationFields
+          phrase={confirmationPhrase}
+          onPhraseChange={(value) => { setConfirmationPhrase(value); setStartPreflight(null); }}
+          password={password}
+          onPasswordChange={(value) => { setPassword(value); setStartPreflight(null); }}
+          finalConfirmation={finalConfirmation}
+          onFinalConfirmationChange={(value) => { setFinalConfirmation(value); setStartPreflight(null); }}
+          disabled={busy}
+        />
+        <div className="system-reset-start-checks" aria-live="polite" aria-label="Conditions avant reprise">
+          <h3>Conditions avant reprise</h3>
+          <ul>{startConditions.map((condition) => <li className={condition.ready ? "is-ready" : "is-pending"} key={condition.label}>
+            <span>{condition.label}</span><strong>{condition.ready ? "Validé" : "À vérifier"}</strong>
+          </li>)}</ul>
+          <p>La prévalidation serveur vérifie le Super Admin, le MFA, le mot de passe, l’analyse, l’opération existante et le verrou. Elle ne reprend pas l’opération.</p>
+        </div>
+        <button className="admin-submit" type="button" disabled={!canValidateStart} onClick={() => void validateStart()}>
+          {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ShieldAlert size={17} />}
+          Vérifier les conditions de reprise
+        </button>
+      </>}
       <button className="admin-submit danger-submit" type="button" disabled={!canResume} onClick={() => void submitReset(true)}>
         {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <RefreshCw size={17} />}
         {operation.status === "failed" ? "Reprendre la réinitialisation" : "Continuer la réinitialisation"}
@@ -309,11 +361,11 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         <p>La réauthentification, la phrase exacte et la confirmation finale sont demandées sur chaque lancement ou reprise.</p>
         <ConfirmationFields
           phrase={confirmationPhrase}
-          onPhraseChange={setConfirmationPhrase}
+          onPhraseChange={(value) => { setConfirmationPhrase(value); setStartPreflight(null); }}
           password={password}
           onPasswordChange={(value) => { setPassword(value); setStartPreflight(null); }}
           finalConfirmation={finalConfirmation}
-          onFinalConfirmationChange={setFinalConfirmation}
+          onFinalConfirmationChange={(value) => { setFinalConfirmation(value); setStartPreflight(null); }}
           disabled={busy}
         />
         <div className="system-reset-start-checks" aria-live="polite" aria-label="Conditions avant activation du bouton">
