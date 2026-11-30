@@ -294,6 +294,58 @@ async function listMemberPhotoFiles(service: NonNullable<ReturnType<typeof creat
   return paths;
 }
 
+async function listMemberFinancialAttachmentFiles(service: NonNullable<ReturnType<typeof createSupabaseServiceClient>>, memberId: string): Promise<string[]> {
+  const transactionIds = new Set<string>();
+  const directIds = new Set<string>();
+  let offset = 0;
+  while (true) {
+    const { data, error } = await service.from("contribution_payments").select("financial_transaction_id").eq("member_id", memberId).range(offset, offset + 999);
+    if (error) throw new Error("financial-payment-lookup-failed");
+    for (const payment of data ?? []) {
+      directIds.add(payment.financial_transaction_id);
+      transactionIds.add(payment.financial_transaction_id);
+    }
+    if ((data?.length ?? 0) < 1000) break;
+    offset += data.length;
+  }
+
+  let frontier = [...directIds];
+  while (frontier.length) {
+    const nextFrontier: string[] = [];
+    for (let start = 0; start < frontier.length; start += 100) {
+      const batch = frontier.slice(start, start + 100);
+      let childOffset = 0;
+      while (true) {
+        const { data, error } = await service.from("financial_transactions").select("id").in("correction_of", batch).range(childOffset, childOffset + 999);
+        if (error) throw new Error("financial-transaction-lookup-failed");
+        for (const transaction of data ?? []) {
+          if (transactionIds.has(transaction.id)) continue;
+          transactionIds.add(transaction.id);
+          nextFrontier.push(transaction.id);
+        }
+        if ((data?.length ?? 0) < 1000) break;
+        childOffset += data.length;
+      }
+    }
+    frontier = nextFrontier;
+  }
+
+  const transactionList = [...transactionIds];
+  const paths: string[] = [];
+  for (let start = 0; start < transactionList.length; start += 100) {
+    const batch = transactionList.slice(start, start + 100);
+    let attachmentOffset = 0;
+    while (true) {
+      const { data, error } = await service.from("financial_attachments").select("storage_path").in("transaction_id", batch).range(attachmentOffset, attachmentOffset + 999);
+      if (error) throw new Error("financial-attachment-lookup-failed");
+      paths.push(...(data ?? []).map((attachment) => attachment.storage_path));
+      if ((data?.length ?? 0) < 1000) break;
+      attachmentOffset += data.length;
+    }
+  }
+  return [...new Set(paths)];
+}
+
 function deletionErrorCode(message: string) {
   if (message.includes("MEMBER_CONFIRMATION_MISMATCH")) return "suppression-confirmation";
   if (message.includes("FINANCIAL_DATA_BLOCK") || message.includes("FINANCIAL_CREATOR_DATA_BLOCK")) return "suppression-financiere";
@@ -313,6 +365,13 @@ export async function deleteMemberAction(formData: FormData) {
   if (!/^ADEIO-\d{4}-[A-Z0-9]{4}$/.test(expectedNumber)) redirect(`${path}?erreur=suppression-confirmation`);
   const service = createSupabaseServiceClient();
   if (!service) redirect(`${path}?erreur=suppression-configuration`);
+
+  let financialAttachmentFiles: string[];
+  try {
+    financialAttachmentFiles = await listMemberFinancialAttachmentFiles(service, id);
+  } catch {
+    redirect(`${path}?erreur=suppression-financiere-verification`);
+  }
 
   const { data: preparedRows, error: prepareError } = await supabase.rpc("prepare_member_permanent_deletion", {
     p_member_id: id,
@@ -354,6 +413,10 @@ export async function deleteMemberAction(formData: FormData) {
     const allPaths = [...new Set([...storedFiles, ...(photoPath ? [photoPath] : [])])];
     for (let index = 0; index < allPaths.length; index += 100) {
       const { error } = await service.storage.from("member-photos").remove(allPaths.slice(index, index + 100));
+      if (error) throw new Error("stockage-indisponible");
+    }
+    for (let index = 0; index < financialAttachmentFiles.length; index += 100) {
+      const { error } = await service.storage.from("financial-attachments").remove(financialAttachmentFiles.slice(index, index + 100));
       if (error) throw new Error("stockage-indisponible");
     }
   } catch {
