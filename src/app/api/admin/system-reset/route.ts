@@ -3,6 +3,8 @@ import { z } from "zod";
 import { getSignedInUser, hasRequiredMfa } from "@/lib/auth";
 import {
   analyzeSystemReset,
+  exportSystemResetCsv,
+  type ResetExportKind,
   executeSystemReset,
   getLatestResetRun,
   getResetRuntimeStatus,
@@ -53,11 +55,27 @@ async function authorizedSuperAdmin() {
   return { supabase, user };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await authorizedSuperAdmin();
   if ("response" in auth) return auth.response;
   const runtimeStatus = getResetRuntimeStatus();
   if (!runtimeStatus.enabled) return json({ runtime: runtimeStatus, run: null });
+  const exportKind = new URL(request.url).searchParams.get("export");
+  if (exportKind) {
+    if (!["operations", "contributions", "members", "reports"].includes(exportKind)) return json({ error: "Type d’export inconnu." }, 400);
+    try {
+      const csv = await exportSystemResetCsv(exportKind as ResetExportKind, auth.user.id);
+      const date = new Date().toISOString().slice(0, 10);
+      return new NextResponse(`\uFEFF${csv}`, { headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="adeio-${exportKind}-${date}.csv"`,
+        "Cache-Control": "no-store, max-age=0",
+      } });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "RESET_EXPORT_FAILED";
+      return json({ error: "L’export CSV n’a pas pu être préparé.", detail }, 503);
+    }
+  }
   try {
     const result = await getLatestResetRun(auth.user.id);
     return json(result);

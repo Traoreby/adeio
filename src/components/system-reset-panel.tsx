@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, LoaderCircle, RefreshCw, ScanSearch, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clipboard, Download, LoaderCircle, RefreshCw, ScanSearch, ShieldAlert } from "lucide-react";
 
 type RuntimeStatus = { enabled: boolean; mode: "local" | "production" | "disabled"; message: string };
 type Inventory = {
@@ -34,15 +34,24 @@ type ResetOperation = {
   pendingTargets?: number;
   deletionCounts?: Record<string, number>;
   errorCode?: string | null;
+  errorDetail?: string | null;
   inventory?: Inventory;
 };
-type ResetOperationPayload = Omit<ResetOperation, "runId"> & { runId?: string; id?: string };
+type ResetOperationPayload = Omit<ResetOperation, "runId"> & { runId?: string; id?: string; error_code?: string | null; error_detail?: string | null; deletion_counts?: Record<string, number>; pending_targets?: number };
 
 function normalizeResetOperation(payload: ResetOperationPayload | null | undefined): ResetOperation | null {
   if (!payload) return null;
   const runId = payload.runId ?? payload.id;
   if (!runId) return null;
-  return { ...payload, runId };
+  return { ...payload, runId, errorCode: payload.errorCode ?? payload.error_code, errorDetail: payload.errorDetail ?? payload.error_detail, deletionCounts: payload.deletionCounts ?? payload.deletion_counts, pendingTargets: payload.pendingTargets ?? payload.pending_targets };
+}
+
+function resetErrorLabel(code?: string | null) {
+  if (code?.startsWith("RESET_DATABASE_PHASE_FAILED:55000")) return "La protection d’immuabilité SQL bloque la suppression d’une opération publiée.";
+  if (code?.startsWith("RESET_DATABASE_PHASE_FAILED:")) return "Une protection ou contrainte SQL a refusé l’étape de nettoyage en base.";
+  if (code?.startsWith("RESET_STORAGE_PHASE_FAILED")) return "La suppression d’un fichier Storage a échoué.";
+  if (code?.startsWith("RESET_AUTH_PHASE_FAILED")) return "La suppression d’un compte Auth a échoué.";
+  return "L’étape a échoué. Le détail technique est conservé dans le suivi.";
 }
 
 const tableLabels: Record<string, string> = {
@@ -108,6 +117,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   const [message, setMessage] = useState("");
   const [messageIsError, setMessageIsError] = useState(false);
   const [analysisExpired, setAnalysisExpired] = useState(false);
+  const [copiedError, setCopiedError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -330,7 +340,26 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     {operation && operation.status !== "completed" && <section className="admin-card system-reset-progress">
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">OPÉRATION EN COURS</div><h2>{operation.status === "failed" ? "Réinitialisation interrompue" : "État de la réinitialisation"}</h2></div><span className={`status-chip ${operation.status === "failed" ? "draft" : ""}`}>{operation.status === "failed" ? "À reprendre" : "En cours"}</span></div>
       <p>Étape : {phaseLabels[operation.phase] ?? operation.phase}. {typeof operation.pendingTargets === "number" ? `${operation.pendingTargets} cible(s) restent à traiter.` : "Le suivi durable permet de reprendre cette opération."}</p>
-      {operation.status === "failed" && <p className="admin-form-note">Aucun message de succès n’est affiché. Les étapes déjà terminées sont conservées dans le suivi.</p>}
+      {operation.status === "failed" && <div className="system-reset-error" role="alert">
+        <strong>{resetErrorLabel(operation.errorCode)}</strong>
+        <p>{operation.errorDetail ?? (operation.errorCode?.startsWith("RESET_DATABASE_PHASE_FAILED:55000")
+          ? "SQLSTATE 55000 : « Une opération publiée ne peut pas être supprimée. » Ce détail provient du journal Supabase; l’ancien suivi n’enregistrait pas le message SQL complet."
+          : "Aucun détail technique supplémentaire n’a été enregistré pour cet échec.")}</p>
+        {operation.errorCode && <code>{operation.errorCode}</code>}
+        <button className="admin-submit admin-submit-secondary" type="button" disabled={!operation.errorDetail && !operation.errorCode} onClick={() => {
+          const detail = [operation.errorCode, operation.errorDetail].filter(Boolean).join("\n");
+          void navigator.clipboard.writeText(detail).then(() => { setCopiedError(true); window.setTimeout(() => setCopiedError(false), 1800); });
+        }}><Clipboard size={17} />{copiedError ? "Détail copié" : "Copier le détail technique"}</button>
+      </div>}
+      <div className="system-reset-steps" aria-label="Progression des étapes">
+        {(["database_pending", "storage_pending", "auth_pending", "verifying"] as const).map((phase, index) => {
+          const order = ["database_pending", "storage_pending", "auth_pending", "verifying", "completed"];
+          const current = order.indexOf(operation.phase);
+          const step = order.indexOf(phase);
+          const state = step < current ? "Terminée" : step === current ? (operation.status === "failed" ? "En erreur" : "En cours") : "À venir";
+          return <div className={`system-reset-step ${state === "En erreur" ? "is-error" : state === "Terminée" ? "is-done" : ""}`} key={phase}><span>{index + 1}. {phaseLabels[phase]}</span><strong>{state}</strong></div>;
+        })}
+      </div>
       {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes Auth recensés" value={operation.inventory.authAccountsTotal} detail={`${operation.inventory.accountsToRemove} à supprimer`} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
       {!analysis ? <div className="system-reset-resume-preflight">
         <p>Une analyse fraîche de l’état actuel est obligatoire avant chaque reprise. L’analyse ne modifie aucune donnée.</p>
@@ -390,6 +419,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <RefreshCw size={17} />}
         {operation.status === "failed" ? "Reprendre la réinitialisation" : "Continuer la réinitialisation"}
       </button>
+      {operation.status === "failed" && !analysis && <p className="admin-form-note">Lancez d’abord l’analyse pour activer le parcours de reprise.</p>}
     </section>}
 
     {operation?.status === "completed" && <section className="admin-card system-reset-complete" role="status">
@@ -416,6 +446,12 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
           <h3>Éléments conservés</h3><ul className="system-reset-preserved">{counts.preservedItems.map((item) => <li key={item}>{item}</li>)}</ul></div>
       </div>
       <p className="system-reset-irreversible">{counts.warning}</p>
+      {analysis && <section className="system-reset-export" aria-label="Exports avant réinitialisation">
+        <div><h3>Exporter une copie CSV avant suppression</h3><p>Les exports sont générés côté serveur et accessibles uniquement au Super Admin connecté avec MFA.</p></div>
+        <div className="system-reset-export-actions">
+          {([["operations", "Opérations"], ["contributions", "Cotisations"], ["members", "Membres"], ["reports", "Bilans"]] as const).map(([kind, label]) => <a className="admin-submit admin-submit-secondary" href={`/api/admin/system-reset?export=${kind}`} key={kind}><Download size={17} /> CSV {label}</a>)}
+        </div>
+      </section>}
       <div className="system-reset-confirmation">
         <h3>Confirmation renforcée requise</h3>
         <p>La réauthentification, la phrase exacte et la confirmation finale sont demandées sur chaque lancement ou reprise.</p>

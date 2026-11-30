@@ -1087,6 +1087,25 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .system-reset-complete h2 { color: var(--ink); }
 .system-reset-complete p { color: #4d5b52; }
 .system-reset-spinner { animation: system-reset-spin .8s linear infinite; }
+.system-reset-page .admin-submit { min-height: 48px; font-size: 16px; }
+.system-reset-page p, .system-reset-page .admin-form-note { font-size: 14px; line-height: 1.55; }
+.system-reset-page .system-reset-metric span, .system-reset-page .system-reset-metric small,
+.system-reset-page .system-reset-report li, .system-reset-page .system-reset-start-checks li,
+.system-reset-page .system-reset-confirmation-fields label { font-size: 14px; }
+.system-reset-error { display: grid; gap: 9px; margin: 12px 0 18px; padding: 14px; border: 1px solid #e9b7a9; border-radius: 12px; background: #fff6f3; color: #762d1c; }
+.system-reset-error p { margin: 0; color: #563b35; overflow-wrap: anywhere; }
+.system-reset-error code { white-space: pre-wrap; overflow-wrap: anywhere; color: #513b35; font-size: 13px; }
+.system-reset-steps { display: grid; gap: 8px; margin: 16px 0; }
+.system-reset-step { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fbfdfb; font-size: 14px; }
+.system-reset-step strong { color: #66736a; font-size: 14px; }
+.system-reset-step.is-done strong { color: var(--adeio-green-text); }
+.system-reset-step.is-error { border-color: #e9b7a9; background: #fff6f3; }
+.system-reset-step.is-error strong { color: #a23f26; }
+.system-reset-export { display: grid; gap: 12px; margin: 16px 0; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdfb; }
+.system-reset-export h3 { margin: 0 0 4px; font-size: 16px; }
+.system-reset-export p { margin: 0; color: var(--muted); }
+.system-reset-export-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.system-reset-export-actions .admin-submit { text-decoration: none; }
 @keyframes system-reset-spin { to { transform: rotate(360deg); } }
 @media (max-width: 720px) {
   .system-reset-settings-card { align-items: flex-start; flex-direction: column; gap: 8px; }

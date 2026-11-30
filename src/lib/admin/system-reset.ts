@@ -49,6 +49,12 @@ const PRESERVED_TABLES = [
   "documents",
 ] as const;
 const SYSTEM_RESET_TABLES = ["system_reset_runs", "system_reset_targets", "system_reset_locks"] as const;
+const RESET_EXPORTS = {
+  operations: ["financial_transactions"],
+  contributions: ["contribution_plans", "contribution_plan_tariffs", "contribution_plan_tariff_changes", "contribution_dues", "contribution_payments", "contribution_allocations"],
+  members: ["members", "profiles", "member_private_details", "membership_periods", "member_education_periods", "member_onboarding", "member_lifecycle_events"],
+  reports: ["financial_reports"],
+} as const;
 
 const CLASSIFIED_TABLES = [...new Set([...COUNT_TABLES, ...PRESERVED_TABLES, ...SYSTEM_RESET_TABLES])];
 
@@ -94,6 +100,32 @@ export type ResetAnalysis = {
   storageTargets: StorageTarget[];
 };
 
+export type ResetExportKind = keyof typeof RESET_EXPORTS;
+
+function csvCell(value: string) {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+export async function exportSystemResetCsv(kind: ResetExportKind, actorId: string) {
+  const service = requireServiceClient();
+  const lines = ["table,row_json"];
+  for (const table of RESET_EXPORTS[kind]) {
+    let offset = 0;
+    while (true) {
+      let query = service.from(table).select("*").range(offset, offset + PAGE_SIZE - 1);
+      if (table === "members") query = query.or(`user_id.is.null,user_id.neq.${actorId}`);
+      if (table === "profiles") query = query.neq("user_id", actorId);
+      const { data, error } = await query;
+      if (error) throw new Error(`RESET_EXPORT_FAILED:${table}:${error.code ?? "unknown"}:${error.message}`);
+      if (!data?.length) break;
+      for (const row of data) lines.push(`${csvCell(table)},${csvCell(JSON.stringify(row))}`);
+      if (data.length < PAGE_SIZE) break;
+      offset += PAGE_SIZE;
+    }
+  }
+  return lines.join("\r\n");
+}
+
 type StorageTarget = { bucket_id: string; object_name: string };
 type ResetRun = {
   id: string;
@@ -104,6 +136,7 @@ type ResetRun = {
   inventory: Record<string, unknown>;
   deletion_counts: Record<string, number>;
   error_code: string | null;
+  error_detail: string | null;
   pendingTargets?: number;
   created_at: string;
   updated_at: string;
@@ -449,7 +482,7 @@ async function renewResetLease(service: SupabaseClient, runId: string, actorId: 
 async function advanceResetRun(service: SupabaseClient, runId: string, actorId: string, leaseToken: string, verifyLease: VerifyResetLease) {
   const { data: run, error: runError } = await service
     .from("system_reset_runs")
-    .select("id,initiated_by,preserved_super_admin_id,status,phase,inventory,deletion_counts,error_code,created_at,updated_at,completed_at")
+    .select("id,initiated_by,preserved_super_admin_id,status,phase,inventory,deletion_counts,error_code,error_detail,created_at,updated_at,completed_at")
     .eq("id", runId)
     .maybeSingle();
   if (runError || !run || run.initiated_by !== actorId || run.preserved_super_admin_id !== actorId || run.status === "completed") {
@@ -459,7 +492,11 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
   if (run.phase === "database_pending") {
     await verifyLease();
     const { error } = await service.rpc("purge_adeio_operational_data", { p_run_id: runId, p_actor_id: actorId, p_lease_token: leaseToken });
-    if (error) throw new Error(`RESET_DATABASE_PHASE_FAILED:${error.code ?? "unknown"}`);
+    if (error) {
+      const failure = new Error(`RESET_DATABASE_PHASE_FAILED:${error.code ?? "unknown"}`);
+      Object.assign(failure, { technicalDetail: `SQLSTATE ${error.code ?? "unknown"}: ${error.message}` });
+      throw failure;
+    }
     await verifyLease();
     const { error: phaseError } = await service.from("system_reset_runs").update({ phase: "storage_pending", updated_at: new Date().toISOString() }).eq("id", runId);
     if (phaseError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
@@ -491,11 +528,13 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
       await verifyLease();
       const { error: storageError } = await service.storage.from(bucket).remove(paths);
       if (storageError) {
-        await service.from("system_reset_targets").update({ status: "failed", error_code: "storage-delete-failed", updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
-        throw new Error("RESET_STORAGE_PHASE_FAILED");
+        await service.from("system_reset_targets").update({ status: "failed", error_code: "storage-delete-failed", error_detail: storageError.message, updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
+        const failure = new Error("RESET_STORAGE_PHASE_FAILED");
+        Object.assign(failure, { technicalDetail: storageError.message });
+        throw failure;
       }
       await verifyLease();
-      const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
+      const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, error_detail: null, updated_at: new Date().toISOString() }).in("id", group.map((item) => item.id));
       if (markError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
     }
     const { count, error: pendingError } = await service
@@ -526,19 +565,23 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
       await verifyLease();
       const { data: authUser, error: lookupError } = await service.auth.admin.getUserById(target.auth_user_id);
       if (lookupError && lookupError.status !== 404) {
-        await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-lookup-failed", updated_at: new Date().toISOString() }).eq("id", target.id);
-        throw new Error("RESET_AUTH_PHASE_FAILED");
+        await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-lookup-failed", error_detail: lookupError.message, updated_at: new Date().toISOString() }).eq("id", target.id);
+        const failure = new Error("RESET_AUTH_PHASE_FAILED");
+        Object.assign(failure, { technicalDetail: lookupError.message });
+        throw failure;
       }
       if (authUser.user) {
         await verifyLease();
         const { error: deleteError } = await service.auth.admin.deleteUser(target.auth_user_id, false);
         if (deleteError) {
-          await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-delete-failed", updated_at: new Date().toISOString() }).eq("id", target.id);
-          throw new Error("RESET_AUTH_PHASE_FAILED");
+          await service.from("system_reset_targets").update({ status: "failed", error_code: "auth-delete-failed", error_detail: deleteError.message, updated_at: new Date().toISOString() }).eq("id", target.id);
+          const failure = new Error("RESET_AUTH_PHASE_FAILED");
+          Object.assign(failure, { technicalDetail: deleteError.message });
+          throw failure;
         }
       }
       await verifyLease();
-      const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, updated_at: new Date().toISOString() }).eq("id", target.id);
+      const { error: markError } = await service.from("system_reset_targets").update({ status: "deleted", error_code: null, error_detail: null, updated_at: new Date().toISOString() }).eq("id", target.id);
       if (markError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
     }
     const { count, error: pendingError } = await service
@@ -689,14 +732,14 @@ export async function executeSystemReset(input: {
     if (input.runId) {
       const { error: runError } = await service
         .from("system_reset_runs")
-        .update({ status: "running", error_code: null, updated_at: new Date().toISOString() })
+        .update({ status: "running", error_code: null, error_detail: null, updated_at: new Date().toISOString() })
         .eq("id", runId)
         .eq("initiated_by", input.actorId)
         .eq("status", "failed");
       if (runError) throw new Error("RESET_RUN_RESUME_FAILED");
       const { error: targetError } = await service
         .from("system_reset_targets")
-        .update({ status: "pending", error_code: null, updated_at: new Date().toISOString() })
+        .update({ status: "pending", error_code: null, error_detail: null, updated_at: new Date().toISOString() })
         .eq("run_id", runId)
         .eq("status", "failed");
       if (targetError) throw new Error("RESET_RUN_RESUME_FAILED");
@@ -704,16 +747,19 @@ export async function executeSystemReset(input: {
     return await advanceResetRun(service, runId, input.actorId, leaseToken, verifyLease);
   } catch (error) {
     const message = error instanceof Error ? error.message : "RESET_OPERATION_FAILED";
+    const technicalDetail = error instanceof Error && "technicalDetail" in error && typeof error.technicalDetail === "string"
+      ? error.technicalDetail
+      : null;
     if (!leaseLost) {
       try {
         await verifyLease();
-        await service.from("system_reset_runs").update({ status: "failed", error_code: message, updated_at: new Date().toISOString() }).eq("id", runId);
+        await service.from("system_reset_runs").update({ status: "failed", error_code: message, error_detail: technicalDetail, updated_at: new Date().toISOString() }).eq("id", runId);
       } catch {
         // Never let a runner that lost its lease overwrite the current run state.
       }
     }
-    const { data: failedRun } = await service.from("system_reset_runs").select("inventory,deletion_counts,phase").eq("id", runId).maybeSingle();
-    return { status: "failed" as const, runId, errorCode: message, inventory: failedRun?.inventory as ResetInventory | undefined, deletionCounts: failedRun?.deletion_counts as Record<string, number> | undefined, phase: failedRun?.phase };
+    const { data: failedRun } = await service.from("system_reset_runs").select("inventory,deletion_counts,phase,error_detail").eq("id", runId).maybeSingle();
+    return { status: "failed" as const, runId, errorCode: message, errorDetail: failedRun?.error_detail ?? technicalDetail, inventory: failedRun?.inventory as ResetInventory | undefined, deletionCounts: failedRun?.deletion_counts as Record<string, number> | undefined, phase: failedRun?.phase };
   } finally {
     clearInterval(heartbeat);
     await heartbeatInFlight;
@@ -727,7 +773,7 @@ export async function getLatestResetRun(actorId: string) {
   const service = requireServiceClient();
   const { data: run, error } = await service
     .from("system_reset_runs")
-    .select("id,status,phase,inventory,deletion_counts,error_code,created_at,updated_at,completed_at")
+    .select("id,status,phase,inventory,deletion_counts,error_code,error_detail,created_at,updated_at,completed_at")
     .eq("initiated_by", actorId)
     .order("created_at", { ascending: false })
     .limit(1)
