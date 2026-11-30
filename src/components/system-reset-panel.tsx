@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clipboard, Download, LoaderCircle, RefreshCw, ScanSearch, ShieldAlert } from "lucide-react";
 
 type RuntimeStatus = { enabled: boolean; mode: "local" | "production" | "disabled"; message: string };
+type ResetControl = { resetAuthorized: boolean; permanentlyLocked: boolean; lockedAt: string | null; lockedBy: string | null };
 type Inventory = {
   generatedAt: string;
   authAccountsTotal: number;
@@ -31,19 +32,20 @@ type ResetOperation = {
   runId: string;
   status: "running" | "failed" | "completed";
   phase: string;
+  databaseStep?: string;
   pendingTargets?: number;
   deletionCounts?: Record<string, number>;
   errorCode?: string | null;
   errorDetail?: string | null;
   inventory?: Inventory;
 };
-type ResetOperationPayload = Omit<ResetOperation, "runId"> & { runId?: string; id?: string; error_code?: string | null; error_detail?: string | null; deletion_counts?: Record<string, number>; pending_targets?: number };
+type ResetOperationPayload = Omit<ResetOperation, "runId"> & { runId?: string; id?: string; error_code?: string | null; error_detail?: string | null; deletion_counts?: Record<string, number>; pending_targets?: number; database_step?: string };
 
 function normalizeResetOperation(payload: ResetOperationPayload | null | undefined): ResetOperation | null {
   if (!payload) return null;
   const runId = payload.runId ?? payload.id;
   if (!runId) return null;
-  return { ...payload, runId, errorCode: payload.errorCode ?? payload.error_code, errorDetail: payload.errorDetail ?? payload.error_detail, deletionCounts: payload.deletionCounts ?? payload.deletion_counts, pendingTargets: payload.pendingTargets ?? payload.pending_targets };
+  return { ...payload, runId, errorCode: payload.errorCode ?? payload.error_code, errorDetail: payload.errorDetail ?? payload.error_detail, deletionCounts: payload.deletionCounts ?? payload.deletion_counts, pendingTargets: payload.pendingTargets ?? payload.pending_targets, databaseStep: payload.databaseStep ?? payload.database_step };
 }
 
 function resetErrorLabel(code?: string | null) {
@@ -104,11 +106,24 @@ const phaseLabels: Record<string, string> = {
   completed: "Terminé",
 };
 
+const databaseStepLabels: Record<string, string> = {
+  payments_allocations: "Paiements et allocations",
+  dues_plans: "Échéances et plans de cotisation",
+  operations: "Opérations et justificatifs financiers",
+  reports: "Bilans financiers",
+  executive_cards: "Mandats et cartes",
+  member_records: "Historiques et fiches membres",
+  access_records: "Profils et rôles non conservés",
+  audit_log: "Journal d’audit opérationnel",
+  done: "Étape base de données terminée",
+};
+
 export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStatus; superAdmin: { id: string; email: string | null } }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [operation, setOperation] = useState<ResetOperation | null>(null);
   const [operationStatusLoaded, setOperationStatusLoaded] = useState(false);
   const [operationLoadError, setOperationLoadError] = useState("");
+  const [control, setControl] = useState<ResetControl | null>(null);
   const [startPreflight, setStartPreflight] = useState<StartPreflight | null>(null);
   const [confirmationPhrase, setConfirmationPhrase] = useState("");
   const [password, setPassword] = useState("");
@@ -130,6 +145,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
           setOperationLoadError(body.error ?? "L’état de l’opération interrompue n’a pas pu être chargé.");
           return;
         }
+        if (body.control) setControl(body.control as ResetControl);
         const run = normalizeResetOperation(body.run as ResetOperationPayload | null);
         if (body.run && !run) {
           setOperationLoadError("Le suivi de l’opération est incomplet : son identifiant est absent.");
@@ -154,6 +170,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   }, [analysis]);
 
   const counts = analysis?.inventory ?? operation?.inventory ?? null;
+  const resetAuthorized = Boolean(control?.resetAuthorized && !control.permanentlyLocked);
 
   async function analyze() {
     setBusy(true);
@@ -179,6 +196,32 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       setMessageIsError(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "L’analyse n’a pas pu être terminée.");
+      setMessageIsError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function lockResetPermanently() {
+    if (!window.confirm("Verrouiller définitivement la réinitialisation ADEIO ? La réactivation nécessitera une modification directe en base de données.")) return;
+    setBusy(true);
+    setMessage("");
+    setMessageIsError(false);
+    try {
+      const response = await fetch("/api/admin/system-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "lock-permanently" }),
+        cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Le verrou définitif n’a pas pu être posé.");
+      setControl(body.control as ResetControl);
+      setAnalysis(null);
+      setStartPreflight(null);
+      setMessage(body.message ?? "Réinitialisation verrouillée définitivement.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Le verrou définitif n’a pas pu être posé.");
       setMessageIsError(true);
     } finally {
       setBusy(false);
@@ -262,6 +305,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         runId: body.runId,
         status: body.status,
         phase: body.phase,
+        databaseStep: body.databaseStep,
         pendingTargets: body.pendingTargets,
         deletionCounts: body.deletionCounts,
         errorCode: body.errorCode,
@@ -302,9 +346,9 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     { label: "Confirmation définitive cochée", ready: finalConfirmation },
     { label: "Verrou disponible", ready: Boolean(preflightMatchesAnalysis && startPreflight?.lockAvailable) },
     { label: "Aucune autre opération en cours", ready: Boolean(preflightMatchesAnalysis && startPreflight?.noOperationInProgress) },
-    { label: "Cible autorisée", ready: runtime.enabled },
+    { label: "Réinitialisation autorisée et non verrouillée", ready: runtime.enabled && resetAuthorized },
   ];
-  const canValidateStart = Boolean(operationStatusLoaded && !operationLoadError && analysisFresh && operation?.status !== "completed" && runtime.enabled && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
+  const canValidateStart = Boolean(operationStatusLoaded && !operationLoadError && analysisFresh && operation?.status !== "completed" && runtime.enabled && resetAuthorized && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
   const canStart = Boolean(operationStatusLoaded && !operationLoadError && !operation && startConditions.every((condition) => condition.ready) && !busy);
   const canResume = Boolean(operation && operation.status !== "completed" && analysis && startConditions.every((condition) => condition.ready) && !busy);
   const resumeBlockers = startConditions.filter((condition) => !condition.ready).map((condition) => condition.label);
@@ -329,6 +373,11 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       <div><strong>Compte Super Admin qui sera conservé</strong><span>{superAdmin.email ?? "Adresse e-mail non renseignée"}</span><code>{superAdmin.id}</code></div>
     </section>
 
+    {control?.resetAuthorized && !control.permanentlyLocked && <section className="system-reset-test-warning" role="alert"><AlertTriangle size={19} /><div><strong>Mode test : la comptabilité peut être effacée</strong><p>Après les essais, verrouillez la réinitialisation avant la mise en service. Le verrou ne pourra être levé que directement en base.</p></div></section>}
+    {control?.permanentlyLocked && <section className="system-reset-locked" role="status"><ShieldAlert size={19} /><div><strong>Réinitialisation verrouillée définitivement</strong><p>La réactivation n’est pas disponible dans l’interface; elle nécessite une modification directe en base de données.</p></div></section>}
+    {control && !control.resetAuthorized && !control.permanentlyLocked && <section className="system-reset-locked" role="status"><ShieldAlert size={19} /><div><strong>Réinitialisation désactivée par défaut</strong><p>Pour les essais, activez explicitement le réglage depuis le projet Supabase de test. Cette page ne peut pas activer la suppression.</p></div></section>}
+    {control?.resetAuthorized && !control.permanentlyLocked && <button className="admin-submit admin-submit-secondary system-reset-lock-button" type="button" disabled={busy || Boolean(operation && operation.status !== "completed")} onClick={() => void lockResetPermanently()}><ShieldAlert size={17} /> Verrouiller définitivement la réinitialisation avant la mise en service</button>}
+
     <section className="admin-card system-reset-warning">
       <div className="system-reset-warning-icon"><AlertTriangle size={21} aria-hidden="true" /></div>
       <div><h2>Suppression définitive</h2><p>Aucune sauvegarde n’est exigée et aucune restauration ne sera garantie. Les paiements, rapports, historiques, comptes de test et fichiers concernés seront supprimés. Le compte Super Admin connecté et les éléments officiels de carte seront conservés.</p></div>
@@ -340,6 +389,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     {operation && operation.status !== "completed" && <section className="admin-card system-reset-progress">
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">OPÉRATION EN COURS</div><h2>{operation.status === "failed" ? "Réinitialisation interrompue" : "État de la réinitialisation"}</h2></div><span className={`status-chip ${operation.status === "failed" ? "draft" : ""}`}>{operation.status === "failed" ? "À reprendre" : "En cours"}</span></div>
       <p>Étape : {phaseLabels[operation.phase] ?? operation.phase}. {typeof operation.pendingTargets === "number" ? `${operation.pendingTargets} cible(s) restent à traiter.` : "Le suivi durable permet de reprendre cette opération."}</p>
+      {operation.phase === "database_pending" && operation.databaseStep && <p className="system-reset-database-step">Sous-étape en base : <strong>{databaseStepLabels[operation.databaseStep] ?? operation.databaseStep}</strong>. Chaque sous-étape a sa propre transaction et peut être reprise sans répéter une étape terminée.</p>}
       {operation.status === "failed" && <div className="system-reset-error" role="alert">
         <strong>{resetErrorLabel(operation.errorCode)}</strong>
         <p>{operation.errorDetail ?? (operation.errorCode?.startsWith("RESET_DATABASE_PHASE_FAILED:55000")
@@ -363,7 +413,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes Auth recensés" value={operation.inventory.authAccountsTotal} detail={`${operation.inventory.accountsToRemove} à supprimer`} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
       {!analysis ? <div className="system-reset-resume-preflight">
         <p>Une analyse fraîche de l’état actuel est obligatoire avant chaque reprise. L’analyse ne modifie aucune donnée.</p>
-        <button className="admin-submit" type="button" disabled={!runtime.enabled || busy} onClick={() => void analyze()}>
+        <button className="admin-submit" type="button" disabled={!runtime.enabled || !resetAuthorized || busy} onClick={() => void analyze()}>
           {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
           Analyser l’état actuel avant reprise
         </button>
@@ -382,7 +432,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
               ? " Les données seront revérifiées côté serveur juste avant la reprise."
               : " Cette analyse dépasse 3 minutes. Relancez-la avant de vérifier les conditions de reprise."}
           </p>
-          {analysisExpired && <button className="admin-submit" type="button" disabled={!runtime.enabled || busy} onClick={() => void analyze()}>
+          {analysisExpired && <button className="admin-submit" type="button" disabled={!runtime.enabled || !resetAuthorized || busy} onClick={() => void analyze()}>
             {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
             Relancer l’analyse avant reprise
           </button>}
@@ -484,7 +534,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
 
     {!operation && !analysis && <section className="admin-card system-reset-start">
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">ANALYSE PRÉALABLE</div><h2>Examiner les données actuelles</h2><p>Le bouton d’analyse ne crée aucun suivi, ne modifie aucun enregistrement et ne supprime rien.</p></div><ScanSearch size={23} aria-hidden="true" /></div>
-      <button className="admin-submit" type="button" disabled={!runtime.enabled || busy} onClick={() => void analyze()}>
+      <button className="admin-submit" type="button" disabled={!runtime.enabled || !resetAuthorized || busy} onClick={() => void analyze()}>
         {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
         Analyser les données
       </button>

@@ -47,6 +47,7 @@ const PRESERVED_TABLES = [
   "financial_years",
   "member_card_official_assets",
   "documents",
+  "system_reset_control",
 ] as const;
 const SYSTEM_RESET_TABLES = ["system_reset_runs", "system_reset_targets", "system_reset_locks"] as const;
 const RESET_EXPORTS = {
@@ -75,6 +76,7 @@ export type ResetRuntimeStatus = {
   mode: "local" | "production" | "disabled";
   message: string;
 };
+export type ResetControlStatus = { resetAuthorized: boolean; permanentlyLocked: boolean; lockedAt: string | null; lockedBy: string | null };
 
 export type ResetInventory = {
   generatedAt: string;
@@ -129,10 +131,11 @@ export async function exportSystemResetCsv(kind: ResetExportKind, actorId: strin
 type StorageTarget = { bucket_id: string; object_name: string };
 type ResetRun = {
   id: string;
-  initiated_by: string | null;
-  preserved_super_admin_id: string;
+  initiated_by?: string | null;
+  preserved_super_admin_id?: string;
   status: "running" | "failed" | "completed";
   phase: "database_pending" | "storage_pending" | "auth_pending" | "verifying" | "completed";
+  database_step?: string;
   inventory: Record<string, unknown>;
   deletion_counts: Record<string, number>;
   error_code: string | null;
@@ -175,6 +178,21 @@ export function getResetRuntimeStatus(): ResetRuntimeStatus {
     mode: "disabled",
     message: "Cible distante bloquée. Seul le projet Supabase ADEIO explicitement autorisé peut utiliser cette fonctionnalité.",
   };
+}
+
+export async function getResetControlStatus(): Promise<ResetControlStatus> {
+  const service = requireServiceClient();
+  const { data, error } = await service.from("system_reset_control")
+    .select("reset_authorized,permanently_locked,locked_at,locked_by")
+    .eq("singleton", true)
+    .maybeSingle();
+  if (error || !data) throw new Error("RESET_CONTROL_UNAVAILABLE");
+  return { resetAuthorized: data.reset_authorized, permanentlyLocked: data.permanently_locked, lockedAt: data.locked_at, lockedBy: data.locked_by };
+}
+
+async function assertResetControlEnabled() {
+  const control = await getResetControlStatus();
+  if (!control.resetAuthorized || control.permanentlyLocked) throw new Error("RESET_PERMANENTLY_LOCKED");
 }
 
 function requireServiceClient() {
@@ -339,6 +357,7 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
 export async function analyzeSystemReset(actorId: string) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  await assertResetControlEnabled();
   const analysis = await buildResetAnalysis(actorId);
   return {
     inventory: analysis.inventory,
@@ -389,6 +408,7 @@ function assertFreshAnalysisToken(actorId: string, fingerprint: string, token: s
 export async function validateSystemResetStart(input: { actorId: string; password: string; fingerprint: string; analysisToken: string }) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  await assertResetControlEnabled();
   if (!input.password || !/^[a-f0-9]{64}$/.test(input.fingerprint)) throw new Error("RESET_CONFIRMATION_REQUIRED");
   assertFreshAnalysisToken(input.actorId, input.fingerprint, input.analysisToken);
   if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
@@ -413,6 +433,7 @@ export async function validateSystemResetStart(input: { actorId: string; passwor
 export async function validateSystemResetResume(input: { actorId: string; password: string; fingerprint: string; analysisToken: string; runId: string }) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  await assertResetControlEnabled();
   if (!input.password || !/^[a-f0-9]{64}$/.test(input.fingerprint)) throw new Error("RESET_CONFIRMATION_REQUIRED");
   assertFreshAnalysisToken(input.actorId, input.fingerprint, input.analysisToken);
   if (!(await verifyPassword(input.actorId, input.password))) throw new Error("RESET_REAUTHENTICATION_FAILED");
@@ -482,7 +503,7 @@ async function renewResetLease(service: SupabaseClient, runId: string, actorId: 
 async function advanceResetRun(service: SupabaseClient, runId: string, actorId: string, leaseToken: string, verifyLease: VerifyResetLease) {
   const { data: run, error: runError } = await service
     .from("system_reset_runs")
-    .select("id,initiated_by,preserved_super_admin_id,status,phase,inventory,deletion_counts,error_code,error_detail,created_at,updated_at,completed_at")
+    .select("id,initiated_by,preserved_super_admin_id,status,phase,database_step,inventory,deletion_counts,error_code,error_detail,created_at,updated_at,completed_at")
     .eq("id", runId)
     .maybeSingle();
   if (runError || !run || run.initiated_by !== actorId || run.preserved_super_admin_id !== actorId || run.status === "completed") {
@@ -490,16 +511,30 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
   }
 
   if (run.phase === "database_pending") {
-    await verifyLease();
-    const { error } = await service.rpc("purge_adeio_operational_data", { p_run_id: runId, p_actor_id: actorId, p_lease_token: leaseToken });
-    if (error) {
-      const failure = new Error(`RESET_DATABASE_PHASE_FAILED:${error.code ?? "unknown"}`);
-      Object.assign(failure, { technicalDetail: `SQLSTATE ${error.code ?? "unknown"}: ${error.message}` });
-      throw failure;
+    let databaseFinished = false;
+    for (let step = 0; step < 8; step += 1) {
+      await verifyLease();
+      const { error } = await service.rpc("purge_adeio_operational_data", { p_run_id: runId, p_actor_id: actorId, p_lease_token: leaseToken });
+      if (error) {
+        const failure = new Error(`RESET_DATABASE_PHASE_FAILED:${error.code ?? "unknown"}`);
+        const technicalDetail = [
+          `SQLSTATE ${error.code ?? "unknown"}`,
+          `Message : ${error.message}`,
+          error.details ? `Détail : ${error.details}` : null,
+          error.hint ? `Indication : ${error.hint}` : null,
+        ].filter(Boolean).join("\n");
+        Object.assign(failure, { technicalDetail });
+        throw failure;
+      }
+      await verifyLease();
+      const { data: afterStep, error: stepReadError } = await service.from("system_reset_runs").select("phase").eq("id", runId).maybeSingle();
+      if (stepReadError || !afterStep) throw new Error("RESET_PROGRESS_READ_FAILED");
+      if (afterStep.phase !== "database_pending") {
+        databaseFinished = true;
+        break;
+      }
     }
-    await verifyLease();
-    const { error: phaseError } = await service.from("system_reset_runs").update({ phase: "storage_pending", updated_at: new Date().toISOString() }).eq("id", runId);
-    if (phaseError) throw new Error("RESET_PROGRESS_WRITE_FAILED");
+    if (!databaseFinished) throw new Error("RESET_DATABASE_STEP_LIMIT_REACHED");
   }
 
   const { data: currentRun, error: currentError } = await service
@@ -596,7 +631,7 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
 
   const { data: finalRun, error: finalRunError } = await service
     .from("system_reset_runs")
-    .select("id,status,phase,deletion_counts,inventory")
+    .select("id,status,phase,database_step,deletion_counts,inventory")
     .eq("id", runId)
     .single();
   if (finalRunError || !finalRun) throw new Error("RESET_RUN_NOT_FOUND");
@@ -646,6 +681,7 @@ async function advanceResetRun(service: SupabaseClient, runId: string, actorId: 
     status: "running" as const,
     runId,
     phase: finalRun.phase,
+    databaseStep: finalRun.database_step,
     pendingTargets,
     deletionCounts: finalRun.deletion_counts as Record<string, number>,
     inventory: finalRun.inventory as ResetInventory,
@@ -663,6 +699,7 @@ export async function executeSystemReset(input: {
 }) {
   const env = getResetRuntimeStatus();
   if (!env.enabled) throw new Error("RESET_ENVIRONMENT_BLOCKED");
+  await assertResetControlEnabled();
   if (input.confirmationPhrase !== RESET_CONFIRMATION_PHRASE || input.finalConfirmation !== true || input.password.length < 1) {
     throw new Error("RESET_CONFIRMATION_REQUIRED");
   }
@@ -718,6 +755,7 @@ export async function executeSystemReset(input: {
   let heartbeatInFlight: Promise<void> | null = null;
   const verifyLease: VerifyResetLease = async () => {
     if (leaseLost) throw new Error("RESET_LOCK_LOST");
+    await assertResetControlEnabled();
     await renewResetLease(service, runId!, input.actorId, leaseToken);
   };
   const heartbeat = setInterval(() => {
@@ -758,8 +796,8 @@ export async function executeSystemReset(input: {
         // Never let a runner that lost its lease overwrite the current run state.
       }
     }
-    const { data: failedRun } = await service.from("system_reset_runs").select("inventory,deletion_counts,phase,error_detail").eq("id", runId).maybeSingle();
-    return { status: "failed" as const, runId, errorCode: message, errorDetail: failedRun?.error_detail ?? technicalDetail, inventory: failedRun?.inventory as ResetInventory | undefined, deletionCounts: failedRun?.deletion_counts as Record<string, number> | undefined, phase: failedRun?.phase };
+    const { data: failedRun } = await service.from("system_reset_runs").select("inventory,deletion_counts,phase,database_step,error_detail").eq("id", runId).maybeSingle();
+    return { status: "failed" as const, runId, errorCode: message, errorDetail: failedRun?.error_detail ?? technicalDetail, inventory: failedRun?.inventory as ResetInventory | undefined, deletionCounts: failedRun?.deletion_counts as Record<string, number> | undefined, phase: failedRun?.phase, databaseStep: failedRun?.database_step };
   } finally {
     clearInterval(heartbeat);
     await heartbeatInFlight;
@@ -773,7 +811,7 @@ export async function getLatestResetRun(actorId: string) {
   const service = requireServiceClient();
   const { data: run, error } = await service
     .from("system_reset_runs")
-    .select("id,status,phase,inventory,deletion_counts,error_code,error_detail,created_at,updated_at,completed_at")
+    .select("id,status,phase,database_step,inventory,deletion_counts,error_code,error_detail,created_at,updated_at,completed_at")
     .eq("initiated_by", actorId)
     .order("created_at", { ascending: false })
     .limit(1)

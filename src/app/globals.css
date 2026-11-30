@@ -1089,6 +1089,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .system-reset-spinner { animation: system-reset-spin .8s linear infinite; }
 .system-reset-page .admin-submit { min-height: 48px; font-size: 16px; }
 .system-reset-page p, .system-reset-page .admin-form-note { font-size: 14px; line-height: 1.55; }
+.system-reset-test-warning, .system-reset-locked { display: flex; align-items: flex-start; gap: 12px; margin: 14px 0; padding: 14px 16px; border: 1px solid #e9c88f; border-radius: 12px; background: #fff8e9; color: #704511; }
+.system-reset-test-warning > svg, .system-reset-locked > svg { flex: 0 0 auto; margin-top: 2px; }
+.system-reset-test-warning p, .system-reset-locked p { margin: 4px 0 0; color: #5d5344; }
+.system-reset-locked { border-color: #c7dfce; background: #f3faf4; color: var(--adeio-green-text); }
+.system-reset-lock-button { width: 100%; margin: 0 0 15px; }
+.system-reset-database-step { padding: 10px 12px; border-left: 3px solid var(--adeio-orange); background: #fff9f0; }
 .system-reset-page .system-reset-metric span, .system-reset-page .system-reset-metric small,
 .system-reset-page .system-reset-report li, .system-reset-page .system-reset-start-checks li,
 .system-reset-page .system-reset-confirmation-fields label { font-size: 14px; }
@@ -1115,6 +1121,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   .system-reset-card-heading { align-items: flex-start; }
   .system-reset-environment { align-items: flex-start; }
   .system-reset-environment > span { margin-left: auto; }
+  .system-reset-lock-button { align-items: flex-start; justify-content: flex-start; text-align: left; }
 }
 .admin-list-row { min-width: 0; }
 .admin-list-row h3 { font-size: 16px; line-height: 1.4; }

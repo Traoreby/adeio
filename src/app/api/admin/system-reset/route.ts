@@ -7,6 +7,7 @@ import {
   type ResetExportKind,
   executeSystemReset,
   getLatestResetRun,
+  getResetControlStatus,
   getResetRuntimeStatus,
   RESET_CONFIRMATION_PHRASE,
   validateSystemResetStart,
@@ -77,8 +78,8 @@ export async function GET(request: Request) {
     }
   }
   try {
-    const result = await getLatestResetRun(auth.user.id);
-    return json(result);
+    const [result, control] = await Promise.all([getLatestResetRun(auth.user.id), getResetControlStatus()]);
+    return json({ ...result, control });
   } catch {
     return json({ error: "L’état du suivi de réinitialisation est indisponible.", runtime: runtimeStatus }, 503);
   }
@@ -87,15 +88,31 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const auth = await authorizedSuperAdmin();
   if ("response" in auth) return auth.response;
-  const runtimeStatus = getResetRuntimeStatus();
-  if (!runtimeStatus.enabled) return json({ error: runtimeStatus.message, code: "RESET_ENVIRONMENT_BLOCKED" }, 409);
-
   let body: unknown;
   try {
     body = await request.json();
   } catch {
     return json({ error: "La demande est invalide." }, 400);
   }
+
+  if (typeof body === "object" && body !== null && "action" in body && body.action === "lock-permanently") {
+    const { error } = await auth.supabase.rpc("lock_adeio_system_reset_permanently");
+    if (error) {
+      const code = error.message.includes("RESET_OPERATION_ACTIVE") ? "RESET_OPERATION_ACTIVE" : "RESET_LOCK_PERMANENT_FAILED";
+      const message = code === "RESET_OPERATION_ACTIVE"
+        ? "Terminez ou reprenez d’abord l’opération active avant de verrouiller définitivement la réinitialisation."
+        : "Le verrou définitif n’a pas pu être posé.";
+      return json({ error: message, code }, 409);
+    }
+    try {
+      return json({ control: await getResetControlStatus(), message: "La réinitialisation est verrouillée définitivement depuis l’interface." });
+    } catch {
+      return json({ error: "Le verrou a été demandé, mais son état ne peut pas être relu." }, 503);
+    }
+  }
+
+  const runtimeStatus = getResetRuntimeStatus();
+  if (!runtimeStatus.enabled) return json({ error: runtimeStatus.message, code: "RESET_ENVIRONMENT_BLOCKED" }, 409);
 
   if (typeof body === "object" && body !== null && "action" in body && body.action === "analyze") {
     try {
@@ -158,6 +175,7 @@ export async function POST(request: Request) {
 }
 
 function analysisErrorMessage(code: string) {
+  if (code === "RESET_PERMANENTLY_LOCKED") return "La réinitialisation est verrouillée définitivement; seule une modification directe en base peut la réactiver.";
   if (code === "RESET_SERVICE_UNAVAILABLE") return "Le client Supabase serveur n’est pas configuré dans cet environnement.";
   if (code === "RESET_ENVIRONMENT_BLOCKED") return "La cible Supabase n’est pas autorisée pour cette fonctionnalité.";
   if (code === "RESET_AUTH_INVENTORY_TOO_LARGE") return "L’inventaire Auth dépasse la limite de pagination prévue ; aucune donnée n’a été modifiée.";
@@ -187,6 +205,8 @@ function executionErrorStatus(code: string) {
   if (code === "RESET_RESUME_REQUIRED") return 409;
   if (code === "RESET_RUN_CREATE_FAILED" || code === "RESET_PROGRESS_WRITE_FAILED") return 503;
   if (code === "RESET_PREFLIGHT_STATE_UNAVAILABLE") return 503;
+  if (code === "RESET_PERMANENTLY_LOCKED") return 409;
+  if (code === "RESET_OPERATION_ACTIVE") return 409;
   return 500;
 }
 
@@ -203,5 +223,7 @@ function executionErrorMessage(code: string) {
   if (code === "RESET_RUN_RESUME_FAILED") return "L’opération interrompue ne peut pas être reprise pour le moment.";
   if (code === "RESET_LOCK_LOST") return "Le verrou de sécurité a expiré ou a été perdu. Aucun autre lot ne sera lancé ; reprenez après vérification de l’état enregistré.";
   if (code === "RESET_PROTECTED_BUCKET_TARGET_REJECTED") return "Un fichier officiel a été rejeté des cibles de suppression. L’opération est arrêtée.";
+  if (code === "RESET_PERMANENTLY_LOCKED") return "La réinitialisation est verrouillée définitivement. Seule une modification directe en base peut la réactiver.";
+  if (code === "RESET_OPERATION_ACTIVE") return "Terminez ou reprenez d’abord l’opération active avant de verrouiller définitivement la réinitialisation.";
   return "La réinitialisation n’est pas terminée. Le suivi conserve l’état partiel et permet une reprise après correction.";
 }
