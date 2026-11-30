@@ -166,6 +166,7 @@ function executionErrorStatus(code: string) {
   if (code === "RESET_CONFIRMATION_REQUIRED" || code === "RESET_ANALYSIS_REQUIRED" || code === "RESET_ANALYSIS_STALE") return 400;
   if (code === "RESET_RUN_RESUME_FAILED") return 409;
   if (code === "RESET_ALREADY_RUNNING") return 409;
+  if (code === "RESET_RESUME_REQUIRED") return 409;
   if (code === "RESET_RUN_CREATE_FAILED" || code === "RESET_PROGRESS_WRITE_FAILED") return 503;
   if (code === "RESET_PREFLIGHT_STATE_UNAVAILABLE") return 503;
   return 500;
@@ -179,6 +180,7 @@ function executionErrorMessage(code: string) {
   if (code === "RESET_ANALYSIS_REQUIRED") return "L’analyse doit être lancée avant la réinitialisation.";
   if (code === "RESET_ANALYSIS_STALE") return "Les données ont changé depuis l’analyse. Relancez l’analyse avant de confirmer.";
   if (code === "RESET_ALREADY_RUNNING") return "Une réinitialisation est déjà en cours. Attendez ou reprenez l’opération existante.";
+  if (code === "RESET_RESUME_REQUIRED") return "Une opération interrompue existe déjà. Reprenez l’opération affichée au lieu d’en créer une nouvelle.";
   if (code === "RESET_RUN_CREATE_FAILED") return "Le suivi durable n’a pas pu être démarré. Aucune suppression n’a commencé.";
   if (code === "RESET_RUN_RESUME_FAILED") return "L’opération interrompue ne peut pas être reprise pour le moment.";
   if (code === "RESET_LOCK_LOST") return "Le verrou de sécurité a expiré ou a été perdu. Aucun autre lot ne sera lancé ; reprenez après vérification de l’état enregistré.";

@@ -369,9 +369,10 @@ export async function validateSystemResetStart(input: { actorId: string; passwor
     service.from("system_reset_locks").select("run_id,lease_expires_at").eq("lock_id", 1).maybeSingle(),
   ]);
   if (runsError || lockError) throw new Error("RESET_PREFLIGHT_STATE_UNAVAILABLE");
-  if (runs?.length || (lock?.lease_expires_at && Date.parse(lock.lease_expires_at) > Date.now())) {
+  if (lock?.lease_expires_at && Date.parse(lock.lease_expires_at) > Date.now()) {
     throw new Error("RESET_ALREADY_RUNNING");
   }
+  if (runs?.length) throw new Error("RESET_RESUME_REQUIRED");
 
   return { fingerprint: analysis.fingerprint, lockAvailable: true, noOperationInProgress: true };
 }
@@ -638,6 +639,7 @@ export async function executeSystemReset(input: {
       p_auth_user_ids: analysis.targetAuthIds,
       p_storage_targets: analysis.storageTargets,
     });
+    if (error?.code === "23505") throw new Error("RESET_ALREADY_RUNNING");
     if (error || typeof run !== "string") throw new Error("RESET_RUN_CREATE_FAILED");
     runId = run;
   } else {
