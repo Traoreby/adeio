@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clipboard, Download, LoaderCircle, RefreshCw, ScanSearch, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, CheckCircle2, Clipboard, Download, KeyRound, LoaderCircle, RefreshCw, ScanSearch, ShieldAlert, X } from "lucide-react";
+import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 type RuntimeStatus = { enabled: boolean; mode: "local" | "production" | "disabled"; message: string };
 type ResetControl = { resetAuthorized: boolean; permanentlyLocked: boolean; lockedAt: string | null; lockedBy: string | null };
+type ResetSecurity = { mfaRequired: boolean; mfaVerified: boolean; reauthenticationRecent: boolean; profileKnown: boolean; superAdminIdentified: boolean };
+type TotpFactor = { id: string; friendly_name?: string | null; status: string };
 type Inventory = {
   generatedAt: string;
   authAccountsTotal: number;
@@ -119,11 +123,13 @@ const databaseStepLabels: Record<string, string> = {
 };
 
 export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStatus; superAdmin: { id: string; email: string | null } }) {
+  const router = useRouter();
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [operation, setOperation] = useState<ResetOperation | null>(null);
   const [operationStatusLoaded, setOperationStatusLoaded] = useState(false);
   const [operationLoadError, setOperationLoadError] = useState("");
   const [control, setControl] = useState<ResetControl | null>(null);
+  const [security, setSecurity] = useState<ResetSecurity | null>(null);
   const [startPreflight, setStartPreflight] = useState<StartPreflight | null>(null);
   const [confirmationPhrase, setConfirmationPhrase] = useState("");
   const [password, setPassword] = useState("");
@@ -133,34 +139,49 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   const [messageIsError, setMessageIsError] = useState(false);
   const [analysisExpired, setAnalysisExpired] = useState(false);
   const [copiedError, setCopiedError] = useState(false);
+  const [analysisErrorDetail, setAnalysisErrorDetail] = useState("");
+  const [analysisErrorCopied, setAnalysisErrorCopied] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const [reauthCode, setReauthCode] = useState("");
+  const [reauthFactors, setReauthFactors] = useState<TotpFactor[]>([]);
+  const [reauthFactorId, setReauthFactorId] = useState("");
+  const [reauthNeedsMfa, setReauthNeedsMfa] = useState(false);
+  const [reauthError, setReauthError] = useState("");
+  const [reauthBusy, setReauthBusy] = useState(false);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/system-reset", { cache: "no-store" });
+      const body = await response.json();
+      setOperationStatusLoaded(true);
+      if (!response.ok) {
+        setOperationLoadError(body.error ?? "L’état de sécurité n’a pas pu être chargé.");
+        return;
+      }
+      setControl(body.control ?? null);
+      setSecurity(body.security ?? null);
+      const run = normalizeResetOperation(body.run as ResetOperationPayload | null);
+      if (body.run && !run) {
+        setOperationLoadError("Le suivi de l’opération est incomplet : son identifiant est absent.");
+        return;
+      }
+      setOperationLoadError("");
+      setOperation(run);
+    } catch {
+      setOperationStatusLoaded(true);
+      setOperationLoadError("L’état du réglage et de la sécurité n’a pas pu être chargé. Réessayez.");
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    void fetch("/api/admin/system-reset", { cache: "no-store" })
-      .then(async (response) => ({ response, body: await response.json() }))
-      .then(({ response, body }) => {
-        if (cancelled) return;
-        setOperationStatusLoaded(true);
-        if (!response.ok) {
-          setOperationLoadError(body.error ?? "L’état de l’opération interrompue n’a pas pu être chargé.");
-          return;
-        }
-        if (body.control) setControl(body.control as ResetControl);
-        const run = normalizeResetOperation(body.run as ResetOperationPayload | null);
-        if (body.run && !run) {
-          setOperationLoadError("Le suivi de l’opération est incomplet : son identifiant est absent.");
-          return;
-        }
-        setOperationLoadError("");
-        setOperation(run);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setOperationStatusLoaded(true);
-        setOperationLoadError("L’état de l’opération interrompue n’a pas pu être chargé. Réessayez avant de continuer.");
-      });
-    return () => { cancelled = true; };
-  }, []);
+    const initialLoad = window.setTimeout(() => void loadStatus(), 0);
+    const timer = window.setInterval(() => void loadStatus(), 60_000);
+    return () => {
+      window.clearTimeout(initialLoad);
+      window.clearInterval(timer);
+    };
+  }, [loadStatus]);
 
   useEffect(() => {
     if (!analysis) return;
@@ -171,6 +192,35 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
 
   const counts = analysis?.inventory ?? operation?.inventory ?? null;
   const resetAuthorized = Boolean(control?.resetAuthorized && !control.permanentlyLocked);
+  const mfaValidated = Boolean(security?.mfaVerified);
+  const recentReauthentication = Boolean(security?.reauthenticationRecent);
+  const superAdminIdentified = Boolean(security?.superAdminIdentified);
+  const canAnalyze = Boolean(
+    operationStatusLoaded && !operationLoadError && control && resetAuthorized
+    && mfaValidated && recentReauthentication && superAdminIdentified
+    && runtime.enabled && !busy,
+  );
+  const analyzeBlocker = !operationStatusLoaded
+    ? "Lecture de l’état de sécurité en cours."
+    : operationLoadError
+      ? operationLoadError
+      : !control
+        ? "L’état du réglage en base est indisponible."
+        : control.permanentlyLocked
+          ? "Verrou définitif posé."
+          : !control.resetAuthorized
+            ? "La réinitialisation n’est pas autorisée dans la base."
+            : !superAdminIdentified
+              ? "Le compte Super Admin n’a pas pu être identifié."
+              : !mfaValidated
+                ? "MFA requise."
+                : !recentReauthentication
+                  ? "Réauthentification requise (dernière connexion trop ancienne)."
+                  : !runtime.enabled
+                    ? runtime.message
+                    : busy
+                      ? "Une vérification est déjà en cours."
+                      : "";
 
   async function analyze() {
     setBusy(true);
@@ -182,6 +232,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     setFinalConfirmation(false);
     setMessage("");
     setMessageIsError(false);
+    setAnalysisErrorDetail("");
     try {
       const response = await fetch("/api/admin/system-reset", {
         method: "POST",
@@ -190,16 +241,116 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         cache: "no-store",
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "L’analyse n’a pas pu être terminée.");
+      if (!response.ok) {
+        setAnalysisErrorDetail([body.code, body.technicalDetail].filter(Boolean).join("\n") || body.error || "Erreur inconnue lors de l’analyse.");
+        setMessage(body.error ?? "L’analyse n’a pas pu être terminée.");
+        setMessageIsError(true);
+        return;
+      }
       setAnalysis({ inventory: body.inventory, fingerprint: body.fingerprint, analysisToken: body.analysisToken, targetAuthAccounts: body.targetAuthAccounts ?? [] });
       setMessage("Analyse terminée en lecture seule. Aucune donnée n’a été modifiée.");
       setMessageIsError(false);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "L’analyse n’a pas pu être terminée.");
+      const detail = error instanceof Error ? error.message : "Unknown analysis request failure";
+      setAnalysisErrorDetail(`Erreur technique : ${detail}`);
+      setMessage("La demande d’analyse n’a pas pu aboutir. Vérifiez la connexion au serveur, puis réessayez.");
       setMessageIsError(true);
     } finally {
       setBusy(false);
     }
+  }
+
+  function openReauthentication() {
+    setReauthPassword("");
+    setReauthCode("");
+    setReauthFactors([]);
+    setReauthFactorId("");
+    setReauthNeedsMfa(false);
+    setReauthError("");
+    setReauthOpen(true);
+  }
+
+  async function completeReauthentication() {
+    setReauthBusy(false);
+    setReauthOpen(false);
+    setReauthPassword("");
+    setReauthCode("");
+    setReauthError("");
+    router.refresh();
+    await loadStatus();
+    setMessage("Session renouvelée. L’état MFA et la fraîcheur de la réauthentification ont été revérifiés côté serveur.");
+    setMessageIsError(false);
+  }
+
+  async function submitReauthentication(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setReauthError("");
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase || !superAdmin.email) {
+      setReauthError("La connexion sécurisée ou l’adresse e-mail du Super Admin est indisponible.");
+      return;
+    }
+    setReauthBusy(true);
+    const { data, error } = await supabase.auth.signInWithPassword({ email: superAdmin.email, password: reauthPassword });
+    if (error || !data.user) {
+      setReauthBusy(false);
+      setReauthError("Mot de passe incorrect ou réauthentification impossible. Réessayez.");
+      return;
+    }
+    if (data.user.id !== superAdmin.id) {
+      await supabase.auth.signOut();
+      setReauthBusy(false);
+      setReauthError("Le compte authentifié ne correspond pas au Super Admin affiché. La session a été fermée.");
+      return;
+    }
+
+    setReauthPassword("");
+    const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (assuranceError) {
+      setReauthBusy(false);
+      setReauthError("Le niveau de sécurité MFA n’a pas pu être vérifié. Réessayez.");
+      return;
+    }
+    if (security?.mfaRequired || assurance?.nextLevel === "aal2" && assurance.currentLevel !== "aal2") {
+      const { data: factorData, error: factorsError } = await supabase.auth.mfa.listFactors();
+      const verifiedFactors = (factorData?.totp ?? []).filter((factor) => factor.status === "verified");
+      if (factorsError || verifiedFactors.length === 0) {
+        setReauthBusy(false);
+        setReauthError("Aucun facteur MFA vérifié n’est disponible pour ce compte Super Admin.");
+        return;
+      }
+      setReauthFactors(verifiedFactors);
+      setReauthFactorId(verifiedFactors[0].id);
+      setReauthNeedsMfa(true);
+      setReauthBusy(false);
+      return;
+    }
+    await completeReauthentication();
+  }
+
+  async function submitReauthenticationMfa(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase || !reauthFactorId || reauthCode.trim().length !== 6) {
+      setReauthError("Saisissez le code MFA à six chiffres.");
+      return;
+    }
+    setReauthBusy(true);
+    setReauthError("");
+    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: reauthFactorId, code: reauthCode.trim() });
+    if (error) {
+      setReauthBusy(false);
+      setReauthError("Code MFA incorrect ou expiré. Vérifiez l’heure de votre appareil et réessayez.");
+      return;
+    }
+    await completeReauthentication();
+  }
+
+  async function copyAnalysisError() {
+    if (!analysisErrorDetail) return;
+    await navigator.clipboard.writeText(analysisErrorDetail);
+    setAnalysisErrorCopied(true);
+    window.setTimeout(() => setAnalysisErrorCopied(false), 1800);
   }
 
   async function lockResetPermanently() {
@@ -339,6 +490,9 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   );
   const startConditions = [
     { label: "Analyse fraîche (moins de 3 minutes) et toujours valide", ready: Boolean(analysisFresh && preflightMatchesAnalysis) },
+    { label: "Compte Super Admin identifié", ready: superAdminIdentified },
+    { label: "MFA validée", ready: mfaValidated },
+    { label: "Réauthentification récente", ready: recentReauthentication },
     { label: "Phrase exacte REINITIALISER ADEIO", ready: confirmationPhrase === "REINITIALISER ADEIO" },
     { label: "Mot de passe renseigné", ready: password.length > 0 },
     { label: "Mot de passe du Super Admin vérifié", ready: Boolean(preflightMatchesAnalysis && startPreflight?.reauthenticationVerified) },
@@ -346,9 +500,16 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     { label: "Confirmation définitive cochée", ready: finalConfirmation },
     { label: "Verrou disponible", ready: Boolean(preflightMatchesAnalysis && startPreflight?.lockAvailable) },
     { label: "Aucune autre opération en cours", ready: Boolean(preflightMatchesAnalysis && startPreflight?.noOperationInProgress) },
-    { label: "Réinitialisation autorisée et non verrouillée", ready: runtime.enabled && resetAuthorized },
+    { label: "Réinitialisation autorisée en base", ready: runtime.enabled && resetAuthorized },
   ];
-  const canValidateStart = Boolean(operationStatusLoaded && !operationLoadError && analysisFresh && operation?.status !== "completed" && runtime.enabled && resetAuthorized && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
+  const securityChecklist = [
+    { label: "Réglage autorisé dans system_reset_control", ready: Boolean(control?.resetAuthorized && !control.permanentlyLocked) },
+    { label: "MFA validée côté serveur", ready: mfaValidated },
+    { label: "Réauthentification récente", ready: recentReauthentication },
+    { label: "Compte Super Admin identifié", ready: superAdminIdentified },
+  ];
+  const controlAppearance = !control ? "is-unavailable" : control.permanentlyLocked ? "is-locked" : control.resetAuthorized ? "is-authorized" : "is-disabled";
+  const canValidateStart = Boolean(operationStatusLoaded && !operationLoadError && analysisFresh && operation?.status !== "completed" && runtime.enabled && resetAuthorized && mfaValidated && recentReauthentication && superAdminIdentified && confirmationPhrase === "REINITIALISER ADEIO" && password.length > 0 && finalConfirmation && !busy);
   const canStart = Boolean(operationStatusLoaded && !operationLoadError && !operation && startConditions.every((condition) => condition.ready) && !busy);
   const canResume = Boolean(operation && operation.status !== "completed" && analysis && startConditions.every((condition) => condition.ready) && !busy);
   const resumeBlockers = startConditions.filter((condition) => !condition.ready).map((condition) => condition.label);
@@ -373,10 +534,60 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       <div><strong>Compte Super Admin qui sera conservé</strong><span>{superAdmin.email ?? "Adresse e-mail non renseignée"}</span><code>{superAdmin.id}</code></div>
     </section>
 
+    <section className={`system-reset-control-status ${controlAppearance}`} aria-live="polite" aria-label="État réel du réglage de réinitialisation">
+      <h2>État lu dans la base de données</h2>
+      <div className="system-reset-control-values">
+        <p>Réinitialisation autorisée : <strong>{control ? control.resetAuthorized ? "OUI" : "NON" : "INDISPONIBLE"}</strong></p>
+        <p>Verrou définitif : <strong>{control ? control.permanentlyLocked ? "OUI" : "NON" : "INDISPONIBLE"}</strong></p>
+      </div>
+      <ul className="system-reset-security-checklist" aria-label="Contrôles de sécurité">
+        {securityChecklist.map((item) => <li className={item.ready ? "is-ready" : "is-pending"} key={item.label}>
+          <span aria-hidden="true">{item.ready ? "✓" : "○"}</span><span>{item.label}</span><strong>{item.ready ? "Validé" : "À vérifier"}</strong>
+        </li>)}
+      </ul>
+      {!mfaValidated || !recentReauthentication ? <div className="system-reset-reauth-action">
+        <p>{!mfaValidated ? "La session doit satisfaire le contrôle MFA." : "La dernière authentification est trop ancienne pour cette opération sensible."}</p>
+        <button className="admin-submit admin-submit-secondary" type="button" disabled={!superAdmin.email || reauthBusy} onClick={openReauthentication}>
+          <KeyRound size={17} /> Me réauthentifier
+        </button>
+        {!superAdmin.email && <p className="system-reset-button-reason">L’adresse e-mail du Super Admin est indisponible.</p>}
+      </div> : null}
+      {!control && <p className="system-reset-button-reason">L’état de system_reset_control n’a pas pu être lu. L’analyse reste bloquée.</p>}
+    </section>
+
+    {reauthOpen && <section className="admin-card system-reset-reauth-modal" aria-labelledby="system-reset-reauth-heading">
+      <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">VÉRIFICATION DU COMPTE</div><h2 id="system-reset-reauth-heading">Réauthentification Super Admin</h2><p>{reauthNeedsMfa ? "Saisissez le code de votre application MFA pour terminer la vérification." : `Confirmez le mot de passe de ${superAdmin.email ?? "votre compte Super Admin"}.`}</p></div>
+        <button type="button" className="system-reset-modal-close" aria-label="Fermer" disabled={reauthBusy} onClick={() => setReauthOpen(false)}><X size={19} /></button>
+      </div>
+      <form className="system-reset-reauth-form" onSubmit={reauthNeedsMfa ? submitReauthenticationMfa : submitReauthentication}>
+        {!reauthNeedsMfa ? <label>Mot de passe du Super Admin
+          <input type="password" autoComplete="current-password" value={reauthPassword} onChange={(event) => setReauthPassword(event.target.value)} required disabled={reauthBusy} />
+        </label> : <>
+          {reauthFactors.length > 1 && <label>Facteur MFA
+            <select value={reauthFactorId} onChange={(event) => setReauthFactorId(event.target.value)} disabled={reauthBusy}>
+              {reauthFactors.map((factor) => <option key={factor.id} value={factor.id}>{factor.friendly_name || "Application d’authentification"}</option>)}
+            </select>
+          </label>}
+          <label>Code MFA à six chiffres
+            <input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={reauthCode} onChange={(event) => setReauthCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required disabled={reauthBusy} />
+          </label>
+        </>}
+        {reauthError && <p className="form-error" role="alert">{reauthError}</p>}
+        <div className="system-reset-reauth-actions">
+          <button className="admin-submit" type="submit" disabled={reauthBusy || (!reauthNeedsMfa && !reauthPassword) || (reauthNeedsMfa && reauthCode.length !== 6)}>
+            {reauthBusy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <KeyRound size={17} />}
+            {reauthNeedsMfa ? "Vérifier le code MFA" : "Continuer"}
+          </button>
+          {reauthNeedsMfa && <button className="admin-submit admin-submit-secondary" type="button" disabled={reauthBusy} onClick={() => { setReauthNeedsMfa(false); setReauthCode(""); setReauthError(""); }}>Recommencer avec le mot de passe</button>}
+        </div>
+        {!reauthBusy && ((!reauthNeedsMfa && !reauthPassword) || (reauthNeedsMfa && reauthCode.length !== 6)) && <p className="system-reset-button-reason">{reauthNeedsMfa ? "Saisissez le code MFA à six chiffres." : "Saisissez le mot de passe du Super Admin."}</p>}
+      </form>
+    </section>}
+
     {control?.resetAuthorized && !control.permanentlyLocked && <section className="system-reset-test-warning" role="alert"><AlertTriangle size={19} /><div><strong>Mode test : la comptabilité peut être effacée</strong><p>Après les essais, verrouillez la réinitialisation avant la mise en service. Le verrou ne pourra être levé que directement en base.</p></div></section>}
     {control?.permanentlyLocked && <section className="system-reset-locked" role="status"><ShieldAlert size={19} /><div><strong>Réinitialisation verrouillée définitivement</strong><p>La réactivation n’est pas disponible dans l’interface; elle nécessite une modification directe en base de données.</p></div></section>}
     {control && !control.resetAuthorized && !control.permanentlyLocked && <section className="system-reset-locked" role="status"><ShieldAlert size={19} /><div><strong>Réinitialisation désactivée par défaut</strong><p>Pour les essais, activez explicitement le réglage depuis le projet Supabase de test. Cette page ne peut pas activer la suppression.</p></div></section>}
-    {control?.resetAuthorized && !control.permanentlyLocked && <button className="admin-submit admin-submit-secondary system-reset-lock-button" type="button" disabled={busy || Boolean(operation && operation.status !== "completed")} onClick={() => void lockResetPermanently()}><ShieldAlert size={17} /> Verrouiller définitivement la réinitialisation avant la mise en service</button>}
+    {control?.resetAuthorized && !control.permanentlyLocked && <><button className="admin-submit admin-submit-secondary system-reset-lock-button" type="button" disabled={busy || Boolean(operation && operation.status !== "completed")} onClick={() => void lockResetPermanently()}><ShieldAlert size={17} /> Verrouiller définitivement la réinitialisation avant la mise en service</button>{Boolean(operation && operation.status !== "completed") && <p className="system-reset-button-reason">Opération déjà en cours. Terminez ou reprenez-la avant de verrouiller.</p>}</>}
 
     <section className="admin-card system-reset-warning">
       <div className="system-reset-warning-icon"><AlertTriangle size={21} aria-hidden="true" /></div>
@@ -384,6 +595,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     </section>
 
     {message && <p role={messageIsError ? "alert" : "status"} className={messageIsError ? "form-error" : "form-success"}>{message}</p>}
+    {analysisErrorDetail && <div className="system-reset-analysis-error" role="alert"><strong>Détail technique de l’analyse</strong><pre>{analysisErrorDetail}</pre><button className="admin-submit admin-submit-secondary" type="button" onClick={() => void copyAnalysisError()}><Clipboard size={17} />{analysisErrorCopied ? "Détail copié" : "Copier le détail technique"}</button></div>}
     {operationLoadError && <p role="alert" className="form-error">{operationLoadError} <button className="text-button" type="button" onClick={() => window.location.reload()}>Recharger l’état</button></p>}
 
     {operation && operation.status !== "completed" && <section className="admin-card system-reset-progress">
@@ -413,10 +625,11 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
       {operation.inventory && <div className="system-reset-resume-summary"><strong>Récapitulatif de l’analyse initiale</strong><div className="system-reset-metrics"><Metric label="Comptes Auth recensés" value={operation.inventory.authAccountsTotal} detail={`${operation.inventory.accountsToRemove} à supprimer`} /><Metric label="Fiches membres" value={operation.inventory.membersToRemove} /><Metric label="Lignes financières" value={operation.inventory.financialRowsToRemove} /><Metric label="Fichiers ciblés" value={operation.inventory.storageFilesToRemove} /></div><p>{operation.inventory.warning}</p></div>}
       {!analysis ? <div className="system-reset-resume-preflight">
         <p>Une analyse fraîche de l’état actuel est obligatoire avant chaque reprise. L’analyse ne modifie aucune donnée.</p>
-        <button className="admin-submit" type="button" disabled={!runtime.enabled || !resetAuthorized || busy} onClick={() => void analyze()}>
+        <button className="admin-submit system-reset-analyze-button" type="button" disabled={!canAnalyze} onClick={() => void analyze()}>
           {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
           Analyser l’état actuel avant reprise
         </button>
+        {!canAnalyze && <p className="system-reset-button-reason">{analyzeBlocker}</p>}
       </div> : <>
         <div className="system-reset-resume-summary" role="status">
           <strong>{analysisFresh ? "Analyse fraîche de l’état actuel" : "Analyse expirée"}</strong>
@@ -432,10 +645,10 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
               ? " Les données seront revérifiées côté serveur juste avant la reprise."
               : " Cette analyse dépasse 3 minutes. Relancez-la avant de vérifier les conditions de reprise."}
           </p>
-          {analysisExpired && <button className="admin-submit" type="button" disabled={!runtime.enabled || !resetAuthorized || busy} onClick={() => void analyze()}>
-            {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
-            Relancer l’analyse avant reprise
-          </button>}
+          {analysisExpired && <><button className="admin-submit system-reset-analyze-button" type="button" disabled={!canAnalyze} onClick={() => void analyze()}>
+              {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
+              Relancer l’analyse avant reprise
+            </button>{!canAnalyze && <p className="system-reset-button-reason">{analyzeBlocker}</p>}</>}
         </div>
         <ConfirmationFields
           phrase={confirmationPhrase}
@@ -475,7 +688,8 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     {operation?.status === "completed" && <section className="admin-card system-reset-complete" role="status">
       <CheckCircle2 size={22} aria-hidden="true" /><div><h2>Réinitialisation terminée</h2><p>La vérification finale a confirmé la conservation du Super Admin, des références et de la structure de sécurité.</p>
         {operation.deletionCounts && <ul className="system-reset-report">{Object.entries(operation.deletionCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul>}
-        <button className="admin-submit" type="button" disabled={busy} onClick={() => void analyze()}><ScanSearch size={17} /> Analyser de nouveau</button>
+        <button className="admin-submit system-reset-analyze-button" type="button" disabled={!canAnalyze} onClick={() => void analyze()}><ScanSearch size={17} /> Analyser de nouveau</button>
+        {!canAnalyze && <p className="system-reset-button-reason">{analyzeBlocker}</p>}
       </div>
     </section>}
 
@@ -534,10 +748,11 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
 
     {!operation && !analysis && <section className="admin-card system-reset-start">
       <div className="system-reset-card-heading"><div><div className="eyebrow eyebrow-green">ANALYSE PRÉALABLE</div><h2>Examiner les données actuelles</h2><p>Le bouton d’analyse ne crée aucun suivi, ne modifie aucun enregistrement et ne supprime rien.</p></div><ScanSearch size={23} aria-hidden="true" /></div>
-      <button className="admin-submit" type="button" disabled={!runtime.enabled || !resetAuthorized || busy} onClick={() => void analyze()}>
+      <button className="admin-submit system-reset-analyze-button" type="button" disabled={!canAnalyze} onClick={() => void analyze()}>
         {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
         Analyser les données
       </button>
+      {!canAnalyze && <p className="system-reset-button-reason">{analyzeBlocker}</p>}
     </section>}
   </div>;
 }

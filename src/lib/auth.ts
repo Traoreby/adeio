@@ -38,6 +38,40 @@ export async function hasRequiredMfa(
   return !assuranceError && assurance?.currentLevel === "aal2";
 }
 
+export async function getResetAuthStatus(
+  supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>,
+  userId: string,
+) {
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("mfa_enabled")
+    .eq("user_id", userId)
+    .maybeSingle();
+  const profileKnown = !profileError && typeof profile?.mfa_enabled === "boolean";
+  const mfaRequired = profileKnown ? profile.mfa_enabled : true;
+  let mfaVerified = profileKnown && !mfaRequired;
+
+  if (profileKnown && mfaRequired) {
+    const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    mfaVerified = !assuranceError && assurance?.currentLevel === "aal2";
+  }
+
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+  const authTime = Number(claimsData?.claims?.auth_time);
+  const ageSeconds = Math.floor(Date.now() / 1000) - authTime;
+  const reauthenticationRecent = !claimsError
+    && Number.isFinite(authTime)
+    && ageSeconds >= 0
+    && ageSeconds <= 10 * 60;
+
+  return {
+    mfaRequired,
+    mfaVerified,
+    reauthenticationRecent,
+    profileKnown,
+  };
+}
+
 export const getSignedInUser = cache(async function getSignedInUser() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { supabase: null, user: null, roles: [] as AppRole[] };

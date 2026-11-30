@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSignedInUser, hasRequiredMfa } from "@/lib/auth";
+import { getResetAuthStatus, getSignedInUser } from "@/lib/auth";
 import {
   analyzeSystemReset,
   exportSystemResetCsv,
@@ -48,21 +48,27 @@ function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store, max-age=0" } });
 }
 
-async function authorizedSuperAdmin() {
+async function signedInSuperAdmin() {
   const { supabase, user, roles } = await getSignedInUser();
   if (!supabase || !user) return { response: json({ error: "Connexion requise." }, 401) };
   if (!roles.includes("super_admin")) return { response: json({ error: "Accès réservé au Super Admin." }, 403) };
-  if (!(await hasRequiredMfa(supabase, user.id))) return { response: json({ error: "La vérification MFA est requise." }, 403) };
   return { supabase, user };
 }
 
+async function authorizedSuperAdmin() {
+  const identity = await signedInSuperAdmin();
+  if ("response" in identity) return identity;
+  const security = await getResetAuthStatus(identity.supabase, identity.user.id);
+  if (!security.mfaVerified) return { response: json({ error: "La vérification MFA est requise.", code: "RESET_MFA_REQUIRED" }, 403) };
+  if (!security.reauthenticationRecent) return { response: json({ error: "Réauthentification requise : la dernière connexion est trop ancienne.", code: "RESET_REAUTHENTICATION_REQUIRED" }, 403) };
+  return identity;
+}
+
 export async function GET(request: Request) {
-  const auth = await authorizedSuperAdmin();
-  if ("response" in auth) return auth.response;
-  const runtimeStatus = getResetRuntimeStatus();
-  if (!runtimeStatus.enabled) return json({ runtime: runtimeStatus, run: null });
   const exportKind = new URL(request.url).searchParams.get("export");
   if (exportKind) {
+    const auth = await authorizedSuperAdmin();
+    if ("response" in auth) return auth.response;
     if (!["operations", "contributions", "members", "reports"].includes(exportKind)) return json({ error: "Type d’export inconnu." }, 400);
     try {
       const csv = await exportSystemResetCsv(exportKind as ResetExportKind, auth.user.id);
@@ -77,11 +83,21 @@ export async function GET(request: Request) {
       return json({ error: "L’export CSV n’a pas pu être préparé.", detail }, 503);
     }
   }
+  const auth = await signedInSuperAdmin();
+  if ("response" in auth) return auth.response;
+  const runtimeStatus = getResetRuntimeStatus();
   try {
-    const [result, control] = await Promise.all([getLatestResetRun(auth.user.id), getResetControlStatus()]);
-    return json({ ...result, control });
+    const [control, security] = await Promise.all([
+      getResetControlStatus(),
+      getResetAuthStatus(auth.supabase, auth.user.id),
+    ]);
+    if (!security.mfaVerified || !security.reauthenticationRecent || !runtimeStatus.enabled) {
+      return json({ runtime: runtimeStatus, control, security: { ...security, superAdminIdentified: true }, run: null });
+    }
+    const result = await getLatestResetRun(auth.user.id);
+    return json({ ...result, control, security: { ...security, superAdminIdentified: true } });
   } catch {
-    return json({ error: "L’état du suivi de réinitialisation est indisponible.", runtime: runtimeStatus }, 503);
+    return json({ error: "L’état du réglage ou du suivi de réinitialisation est indisponible.", runtime: runtimeStatus, control: null, security: null }, 503);
   }
 }
 
@@ -121,7 +137,7 @@ export async function POST(request: Request) {
     } catch (error) {
       const code = error instanceof Error ? error.message : "RESET_ANALYSIS_FAILED";
       const status = code === "RESET_SOLE_SUPER_ADMIN_CHECK_FAILED" ? 409 : 503;
-      return json({ error: analysisErrorMessage(code), code }, status);
+      return json({ error: analysisErrorMessage(code), code, technicalDetail: code }, status);
     }
   }
 
