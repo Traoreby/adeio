@@ -323,14 +323,23 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         </button>
       </div> : <>
         <div className="system-reset-resume-summary" role="status">
-          <strong>Analyse fraîche de l’état actuel</strong>
+          <strong>{analysisFresh ? "Analyse fraîche de l’état actuel" : "Analyse expirée"}</strong>
           <div className="system-reset-metrics">
             <Metric label="Comptes Auth recensés" value={analysis.inventory.authAccountsTotal} detail={`${analysis.inventory.accountsToRemove} à supprimer`} />
             <Metric label="Fiches membres" value={analysis.inventory.membersToRemove} />
             <Metric label="Lignes financières" value={analysis.inventory.financialRowsToRemove} />
             <Metric label="Cibles restantes" value={operation.pendingTargets ?? 0} />
           </div>
-          <p>Analyse du {new Date(analysis.inventory.generatedAt).toLocaleString("fr-FR")}. Les données seront revérifiées côté serveur juste avant la reprise.</p>
+          <p>
+            Analyse du {new Date(analysis.inventory.generatedAt).toLocaleString("fr-FR")}.
+            {analysisFresh
+              ? " Les données seront revérifiées côté serveur juste avant la reprise."
+              : " Cette analyse dépasse 3 minutes. Relancez-la avant de vérifier les conditions de reprise."}
+          </p>
+          {analysisExpired && <button className="admin-submit" type="button" disabled={!runtime.enabled || busy} onClick={() => void analyze()}>
+            {busy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <ScanSearch size={17} />}
+            Relancer l’analyse avant reprise
+          </button>}
         </div>
         <ConfirmationFields
           phrase={confirmationPhrase}
