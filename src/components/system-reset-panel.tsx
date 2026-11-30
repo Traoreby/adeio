@@ -36,6 +36,14 @@ type ResetOperation = {
   errorCode?: string | null;
   inventory?: Inventory;
 };
+type ResetOperationPayload = Omit<ResetOperation, "runId"> & { runId?: string; id?: string };
+
+function normalizeResetOperation(payload: ResetOperationPayload | null | undefined): ResetOperation | null {
+  if (!payload) return null;
+  const runId = payload.runId ?? payload.id;
+  if (!runId) return null;
+  return { ...payload, runId };
+}
 
 const tableLabels: Record<string, string> = {
   contribution_allocations: "Affectations de paiement",
@@ -112,8 +120,13 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
           setOperationLoadError(body.error ?? "L’état de l’opération interrompue n’a pas pu être chargé.");
           return;
         }
+        const run = normalizeResetOperation(body.run as ResetOperationPayload | null);
+        if (body.run && !run) {
+          setOperationLoadError("Le suivi de l’opération est incomplet : son identifiant est absent.");
+          return;
+        }
         setOperationLoadError("");
-        setOperation((body.run as ResetOperation | null) ?? null);
+        setOperation(run);
       })
       .catch(() => {
         if (cancelled) return;
@@ -190,7 +203,11 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         if (!stateResponse.ok || !stateBody.run) {
           throw new Error("Le serveur a détecté une opération interrompue, mais son suivi n’a pas pu être chargé. Rechargez la page et réessayez.");
         }
-        setOperation(stateBody.run as ResetOperation);
+        const run = normalizeResetOperation(stateBody.run as ResetOperationPayload | null);
+        if (!run) {
+          throw new Error("Le suivi de l’opération interrompue ne contient pas d’identifiant valide. Rechargez la page et réessayez.");
+        }
+        setOperation(run);
         setOperationStatusLoaded(true);
         setOperationLoadError("");
         setStartPreflight(null);
