@@ -250,7 +250,9 @@ begin
     and new.member_id = old.member_id and new.starts_on = old.starts_on
     and new.note is not distinct from old.note and new.created_by is not distinct from old.created_by
     and new.created_at = old.created_at and new.ends_on is not null
-    and old.id = (select p.id from public.membership_periods p where p.member_id = member_key order by p.starts_on desc, p.created_at desc limit 1) then return new;
+    and old.id = (select p.id from public.membership_periods p where p.member_id = member_key order by p.starts_on desc, p.created_at desc limit 1) then
+    return new;
+  end if;
   if old.member_id is distinct from new.member_id or old.starts_on is distinct from new.starts_on
     or old.note is distinct from new.note or old.created_by is distinct from new.created_by
     or old.created_at is distinct from new.created_at or new.ends_on is null
