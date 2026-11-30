@@ -14,6 +14,7 @@ type Inventory = {
   tableCounts: Record<string, number>;
   storageCounts: Record<string, number>;
   preservedCounts: Record<string, number>;
+  systemResetCounts?: Record<string, number>;
   preservedItems: string[];
   warning: string;
 };
@@ -50,10 +51,22 @@ const tableLabels: Record<string, string> = {
   member_private_details: "Informations privées des membres",
   members: "Fiches membres",
   announcements: "Annonces",
-  documents: "Documents de l’association",
   profiles: "Profils hors Super Admin",
   user_roles: "Rôles hors Super Admin",
   audit_log: "Entrées du journal d’audit",
+  settings: "Paramètres système",
+  study_programs: "Filières de référence",
+  member_institutions: "Établissements de référence",
+  executive_positions: "Postes du Bureau exécutif (référence)",
+  transaction_categories: "Catégories d’opération (référence)",
+  financial_years: "Années financières (référence)",
+  member_card_official_assets: "Versions officielles de carte conservées",
+  documents: "Documents de l’association conservés",
+  system_reset_runs: "Suivi des réinitialisations conservé",
+  system_reset_targets: "Cibles de réinitialisation conservées",
+  system_reset_locks: "Verrous de réinitialisation conservés",
+  profiles_for_super_admin: "Profil du Super Admin conservé",
+  user_roles_for_super_admin: "Rôles du Super Admin conservés",
   auth_accounts: "Comptes Auth supprimés",
   storage_objects: "Fichiers Storage supprimés",
 };
@@ -232,6 +245,8 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         {analysis && <div className="system-reset-auth-list"><h3>Comptes Auth à supprimer ({analysis.targetAuthAccounts.length})</h3>{analysis.targetAuthAccounts.length ? <ul>{analysis.targetAuthAccounts.map((account) => <li key={account.id}><strong>{account.email ?? "E-mail non renseigné"}</strong><code>{account.id}</code></li>)}</ul> : <p>Aucun autre compte Auth à supprimer.</p>}</div>}
         <div><h3>Données visées</h3><ul className="system-reset-report">{Object.entries(counts.tableCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul></div>
         <div><h3>Fichiers Storage</h3><ul className="system-reset-report">{Object.entries(counts.storageCounts).map(([bucket, count]) => <li key={bucket}><span>{["member-card-official-assets", "official-documents"].includes(bucket) ? `${bucket} · conservé` : `${bucket} · suppression prévue`}</span><strong>{count}</strong></li>)}</ul>
+          <h3>Tables et références conservées</h3><ul className="system-reset-report">{Object.entries(counts.preservedCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul>
+          {counts.systemResetCounts && <><h3>Suivi technique de réinitialisation (conservé)</h3><ul className="system-reset-report">{Object.entries(counts.systemResetCounts).map(([table, count]) => <li key={table}><span>{tableLabels[table] ?? table}</span><strong>{count}</strong></li>)}</ul></>}
           <h3>Éléments conservés</h3><ul className="system-reset-preserved">{counts.preservedItems.map((item) => <li key={item}>{item}</li>)}</ul></div>
       </div>
       <p className="system-reset-irreversible">{counts.warning}</p>

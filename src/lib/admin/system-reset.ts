@@ -47,6 +47,9 @@ const PRESERVED_TABLES = [
   "member_card_official_assets",
   "documents",
 ] as const;
+const SYSTEM_RESET_TABLES = ["system_reset_runs", "system_reset_targets", "system_reset_locks"] as const;
+
+const CLASSIFIED_TABLES = [...new Set([...COUNT_TABLES, ...PRESERVED_TABLES, ...SYSTEM_RESET_TABLES])];
 
 const BUCKETS = [
   "member-photos",
@@ -76,6 +79,7 @@ export type ResetInventory = {
   tableCounts: Record<string, number>;
   storageCounts: Record<string, number>;
   preservedCounts: Record<string, number>;
+  systemResetCounts?: Record<string, number>;
   preservedRoleNames: string[];
   preservedItems: string[];
   warning: string;
@@ -145,14 +149,6 @@ function requireServiceClient() {
   return client;
 }
 
-async function exactCount(client: SupabaseClient, table: string, userId?: string) {
-  let query = client.from(table).select("*", { count: "exact", head: true });
-  if (userId) query = query.neq("user_id", userId);
-  const { count, error } = await query;
-  if (error || count === null) throw new Error(`RESET_COUNT_UNAVAILABLE:${table}:${error?.code ?? "unknown"}`);
-  return count;
-}
-
 async function listAuthUsers(client: SupabaseClient) {
   const users: { id: string; email: string | null }[] = [];
   for (let page = 1; page <= 1000; page += 1) {
@@ -196,24 +192,53 @@ async function listBucketObjects(client: SupabaseClient, bucket: string): Promis
 
 async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
   const service = requireServiceClient();
-  const [{ data: adminRows, error: adminRolesError }, { data: actorRoles, error: actorRolesError }, authUsers, counts, preservedCounts, bucketsResult, unknownTablesResult] = await Promise.all([
-    service.from("user_roles").select("user_id").eq("role", "super_admin"),
-    service.from("user_roles").select("role").eq("user_id", actorId),
+  const [dbInventoryResult, authUsers, bucketsResult] = await Promise.all([
+    service.rpc("get_adeio_system_reset_inventory_counts", { p_actor_id: actorId }),
     listAuthUsers(service),
-    Promise.all(COUNT_TABLES.map(async (table) => [
-      table,
-      await exactCount(service, table, table === "profiles" || table === "user_roles" ? actorId : undefined),
-    ] as const)),
-    Promise.all(PRESERVED_TABLES.map(async (table) => [table, await exactCount(service, table)] as const)),
     service.storage.listBuckets(),
-    service.rpc("inspect_adeio_system_reset_inventory"),
   ]);
-  if (adminRolesError || !adminRows || adminRows.length !== 1 || adminRows[0].user_id !== actorId || actorRolesError || !actorRoles?.some((item) => item.role === "super_admin")) {
+  if (dbInventoryResult.error || !dbInventoryResult.data) {
+    const error = dbInventoryResult.error;
+    const cause = error
+      ? [error.code ?? "no-code", error.message, error.details].filter(Boolean).join(":")
+      : "RPC returned no data";
+    throw new Error(`RESET_TABLE_INVENTORY_UNAVAILABLE:${cause}`);
+  }
+  const dbInventory = dbInventoryResult.data as {
+    table_counts?: unknown;
+    super_admin_ids?: unknown;
+    actor_roles?: unknown;
+    actor_profile_count?: unknown;
+    unclassified_tables_with_data?: unknown;
+  };
+  if (!dbInventory.table_counts || typeof dbInventory.table_counts !== "object" || Array.isArray(dbInventory.table_counts)) {
+    throw new Error("RESET_TABLE_INVENTORY_UNAVAILABLE:RPC table_counts payload missing or invalid");
+  }
+  const rawCounts = dbInventory.table_counts as Record<string, unknown>;
+  const missingTables = CLASSIFIED_TABLES.filter((table) => !(table in rawCounts));
+  const extraTables = Object.keys(rawCounts).filter((table) => !CLASSIFIED_TABLES.includes(table as (typeof CLASSIFIED_TABLES)[number]));
+  if (missingTables.length || extraTables.length) {
+    throw new Error(`RESET_TABLE_INVENTORY_UNAVAILABLE:classification mismatch; missing=${missingTables.join(",") || "none"}; extra=${extraTables.join(",") || "none"}`);
+  }
+  const allCounts = Object.fromEntries(CLASSIFIED_TABLES.map((table) => {
+    const count = Number(rawCounts[table]);
+    if (!Number.isSafeInteger(count) || count < 0) {
+      throw new Error(`RESET_COUNT_UNAVAILABLE:${table}:invalid count value`);
+    }
+    return [table, count];
+  })) as Record<(typeof CLASSIFIED_TABLES)[number], number>;
+  const adminRows = dbInventory.super_admin_ids;
+  const actorRoles = dbInventory.actor_roles;
+  const actorProfileCount = Number(dbInventory.actor_profile_count);
+  const unclassifiedTables = dbInventory.unclassified_tables_with_data;
+  if (!Array.isArray(adminRows) || adminRows.length !== 1 || adminRows[0] !== actorId
+      || !Array.isArray(actorRoles) || !actorRoles.includes("super_admin")
+      || !Number.isSafeInteger(actorProfileCount) || actorProfileCount !== 1) {
     throw new Error("RESET_SOLE_SUPER_ADMIN_CHECK_FAILED");
   }
+  if (!authUsers.some((user) => user.id === actorId)) throw new Error("RESET_SOLE_SUPER_ADMIN_CHECK_FAILED");
   if (bucketsResult.error || !bucketsResult.data) throw new Error(`RESET_BUCKET_INVENTORY_UNAVAILABLE:${bucketsResult.error?.statusCode ?? "unknown"}`);
-  const unclassifiedTables = unknownTablesResult.data?.unclassified_tables_with_data;
-  if (unknownTablesResult.error || !Array.isArray(unclassifiedTables)) throw new Error(`RESET_TABLE_INVENTORY_UNAVAILABLE:${unknownTablesResult.error?.code ?? "unknown"}`);
+  if (!Array.isArray(unclassifiedTables)) throw new Error("RESET_TABLE_INVENTORY_UNAVAILABLE:unclassified_tables_with_data payload missing or invalid");
   if (unclassifiedTables.length > 0) throw new Error("RESET_UNCLASSIFIED_DATA_TABLES");
   const actualBuckets = bucketsResult.data.map((bucket) => bucket.name).sort();
   const expectedBuckets = [...BUCKETS].sort();
@@ -232,7 +257,10 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
   }
   storageTargets.sort((a, b) => a.bucket_id.localeCompare(b.bucket_id) || a.object_name.localeCompare(b.object_name));
 
-  const tableCounts = Object.fromEntries(counts);
+  const tableCounts = Object.fromEntries(COUNT_TABLES.map((table) => {
+    const preservedRows = table === "profiles" ? actorProfileCount : table === "user_roles" ? actorRoles.length : 0;
+    return [table, allCounts[table] - preservedRows];
+  }));
   const nonFinanceTables = new Set([
     "profiles", "user_roles", "audit_log", "members", "member_private_details",
     "membership_periods", "member_qr_tokens", "member_onboarding", "member_education_periods",
@@ -251,11 +279,13 @@ async function buildResetAnalysis(actorId: string): Promise<ResetAnalysis> {
     storageFilesToRemove: storageTargets.length,
     tableCounts,
     storageCounts,
+    systemResetCounts: Object.fromEntries(SYSTEM_RESET_TABLES.map((table) => [table, allCounts[table]])),
     preservedCounts: {
-      ...Object.fromEntries(preservedCounts),
+      ...Object.fromEntries(PRESERVED_TABLES.map((table) => [table, allCounts[table]])),
+      profiles_for_super_admin: actorProfileCount,
       user_roles_for_super_admin: actorRoles.length,
     },
-    preservedRoleNames: actorRoles.map((item) => item.role).sort(),
+    preservedRoleNames: (actorRoles as string[]).slice().sort(),
     preservedItems: [
       "Compte Super Admin courant, UUID, rôle, profil et accès",
       "Filières, établissements, postes exécutifs, catégories et années financières",

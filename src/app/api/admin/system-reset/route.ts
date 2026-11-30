@@ -106,11 +106,10 @@ function analysisErrorMessage(code: string) {
   if (code === "RESET_AUTH_INVENTORY_TOO_LARGE") return "L’inventaire Auth dépasse la limite de pagination prévue ; aucune donnée n’a été modifiée.";
   if (code === "RESET_STORAGE_PATH_INVALID") return "Un chemin Storage non valide a été rencontré. Aucune donnée n’a été modifiée.";
   if (code.startsWith("RESET_COUNT_UNAVAILABLE:")) {
-    const [, table, sqlState] = code.split(":");
-    return `Impossible de compter les lignes de « ${table ?? "une table"} » (erreur ${sqlState ?? "inconnue"}). Vérifiez sa disponibilité et ses droits de lecture serveur.`;
+    return `Impossible de compter la table concernée (${code.slice("RESET_COUNT_UNAVAILABLE:".length)}). Aucune donnée n’a été modifiée.`;
   }
   if (code.startsWith("RESET_AUTH_INVENTORY_UNAVAILABLE:")) return "La liste des comptes Auth est inaccessible. Vérifiez la clé serveur Supabase et les droits Admin Auth.";
-  if (code.startsWith("RESET_TABLE_INVENTORY_UNAVAILABLE:")) return "L’inventaire SQL des tables est inaccessible. Vérifiez que la migration de classification est appliquée et que le RPC est joignable.";
+  if (code.startsWith("RESET_TABLE_INVENTORY_UNAVAILABLE:")) return `L’inventaire SQL est incomplet : ${code.slice("RESET_TABLE_INVENTORY_UNAVAILABLE:".length)}. Aucune donnée n’a été modifiée.`;
   if (code.startsWith("RESET_BUCKET_INVENTORY_UNAVAILABLE:") || code.startsWith("RESET_STORAGE_INVENTORY_UNAVAILABLE:")) return "L’inventaire Storage a échoué. Vérifiez la clé serveur et l’accès aux buckets.";
   if (code === "RESET_SOLE_SUPER_ADMIN_CHECK_FAILED") return "Le compte connecté n’est pas l’unique Super Admin identifié. L’analyse a été bloquée.";
   if (code === "RESET_UNCLASSIFIED_STORAGE_BUCKET") return "Un bucket Storage inattendu existe. Il faut le classer avant de poursuivre.";
