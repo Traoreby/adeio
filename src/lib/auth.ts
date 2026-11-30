@@ -56,12 +56,34 @@ export async function getResetAuthStatus(
     mfaVerified = !assuranceError && assurance?.currentLevel === "aal2";
   }
 
+  const serverTime = Math.floor(Date.now() / 1000);
   const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
-  const authTime = Number(claimsData?.claims?.auth_time);
-  const ageSeconds = Math.floor(Date.now() / 1000) - authTime;
+  const claims = claimsData?.claims;
+  const authTime = Number(claims?.auth_time);
+  const amrTimes = Array.isArray(claims?.amr)
+    ? claims.amr
+        .filter((entry): entry is { method: string; timestamp: number } =>
+          typeof entry === "object"
+          && entry !== null
+          && "method" in entry
+          && (entry.method === "password" || entry.method === "totp")
+          && "timestamp" in entry
+          && typeof entry.timestamp === "number",
+        )
+        .map((entry) => entry.timestamp)
+    : [];
+  const authenticationCandidates = [
+    ...amrTimes.map((timestamp) => ({ timestamp, source: "amr" as const })),
+    ...(Number.isFinite(authTime) ? [{ timestamp: authTime, source: "auth_time" as const }] : []),
+  ].filter((candidate) => candidate.timestamp <= serverTime);
+  const latestAuthentication = authenticationCandidates.reduce<typeof authenticationCandidates[number] | null>(
+    (latest, candidate) => !latest || candidate.timestamp > latest.timestamp ? candidate : latest,
+    null,
+  );
+  const lastAuthenticationAt = latestAuthentication?.timestamp ?? null;
+  const ageSeconds = lastAuthenticationAt === null ? null : serverTime - lastAuthenticationAt;
   const reauthenticationRecent = !claimsError
-    && Number.isFinite(authTime)
-    && ageSeconds >= 0
+    && ageSeconds !== null
     && ageSeconds <= 10 * 60;
 
   return {
@@ -69,6 +91,12 @@ export async function getResetAuthStatus(
     mfaVerified,
     reauthenticationRecent,
     profileKnown,
+    lastAuthenticationAt: lastAuthenticationAt === null ? null : new Date(lastAuthenticationAt * 1000).toISOString(),
+    authenticationAgeSeconds: ageSeconds,
+    authenticationLimitSeconds: 10 * 60,
+    authenticationSource: latestAuthentication?.source ?? "unavailable",
+    serverTime: new Date(serverTime * 1000).toISOString(),
+    freshnessError: claimsError?.message ?? null,
   };
 }
 

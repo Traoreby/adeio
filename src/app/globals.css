@@ -1105,6 +1105,14 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .system-reset-security-checklist li > span:first-child { font-size: 18px; font-weight: 800; }
 .system-reset-security-checklist .is-ready > span:first-child, .system-reset-security-checklist .is-ready strong { color: #087a4a; }
 .system-reset-security-checklist .is-pending > span:first-child, .system-reset-security-checklist .is-pending strong { color: #a34724; }
+.system-reset-freshness { display: grid; gap: 6px; margin-top: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.system-reset-freshness.is-valid { border-color: #a9d4b6; background: #f3faf5; color: #145b3b; }
+.system-reset-freshness.is-stale { border-color: #e6c49c; background: #fff9f1; color: #714300; }
+.system-reset-freshness p { margin: 0; font-weight: 650; }
+.system-reset-freshness small { overflow-wrap: anywhere; color: #55635a; font-size: 14px; }
+.system-reset-freshness .admin-submit { justify-self: start; }
+.system-reset-reauth-error { display: grid; justify-items: start; gap: 8px; color: #8a3023; }
+.system-reset-reauth-error p { margin: 0; }
 .system-reset-reauth-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid currentColor; }
 .system-reset-reauth-action p { margin: 0; }
 .system-reset-reauth-modal { display: grid; gap: 10px; margin: 15px 0; border-color: #bdd8c4; }
@@ -1347,6 +1355,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   .financial-report-view-side { width: 100%; }
 }
 @media (max-width: 640px) {
+  .system-reset-security-checklist { grid-template-columns: minmax(0,1fr); }
   .financial-report-history-actions { width: 100%; }
   .financial-report-public-actions { align-items: flex-start; }
   .financial-report-public-actions > div { width: 100%; }

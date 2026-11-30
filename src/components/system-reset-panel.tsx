@@ -7,7 +7,19 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 type RuntimeStatus = { enabled: boolean; mode: "local" | "production" | "disabled"; message: string };
 type ResetControl = { resetAuthorized: boolean; permanentlyLocked: boolean; lockedAt: string | null; lockedBy: string | null };
-type ResetSecurity = { mfaRequired: boolean; mfaVerified: boolean; reauthenticationRecent: boolean; profileKnown: boolean; superAdminIdentified: boolean };
+type ResetSecurity = {
+  mfaRequired: boolean;
+  mfaVerified: boolean;
+  reauthenticationRecent: boolean;
+  profileKnown: boolean;
+  superAdminIdentified: boolean;
+  lastAuthenticationAt: string | null;
+  authenticationAgeSeconds: number | null;
+  authenticationLimitSeconds: number;
+  authenticationSource: "amr" | "auth_time" | "unavailable";
+  serverTime: string;
+  freshnessError: string | null;
+};
 type TotpFactor = { id: string; friendly_name?: string | null; status: string };
 type Inventory = {
   generatedAt: string;
@@ -148,7 +160,10 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   const [reauthFactorId, setReauthFactorId] = useState("");
   const [reauthNeedsMfa, setReauthNeedsMfa] = useState(false);
   const [reauthError, setReauthError] = useState("");
+  const [reauthTechnicalDetail, setReauthTechnicalDetail] = useState("");
+  const [reauthDetailCopied, setReauthDetailCopied] = useState(false);
   const [reauthBusy, setReauthBusy] = useState(false);
+  const [clockNow, setClockNow] = useState(0);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -175,11 +190,16 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   }, []);
 
   useEffect(() => {
-    const initialLoad = window.setTimeout(() => void loadStatus(), 0);
+    const initialLoad = window.setTimeout(() => {
+      setClockNow(Date.now());
+      void loadStatus();
+    }, 0);
     const timer = window.setInterval(() => void loadStatus(), 60_000);
+    const clock = window.setInterval(() => setClockNow(Date.now()), 1_000);
     return () => {
       window.clearTimeout(initialLoad);
       window.clearInterval(timer);
+      window.clearInterval(clock);
     };
   }, [loadStatus]);
 
@@ -193,7 +213,13 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
   const counts = analysis?.inventory ?? operation?.inventory ?? null;
   const resetAuthorized = Boolean(control?.resetAuthorized && !control.permanentlyLocked);
   const mfaValidated = Boolean(security?.mfaVerified);
-  const recentReauthentication = Boolean(security?.reauthenticationRecent);
+  const authenticationAge = clockNow > 0 && security?.authenticationAgeSeconds !== null && security?.authenticationAgeSeconds !== undefined
+    ? Math.max(0, security.authenticationAgeSeconds + (security.serverTime ? Math.floor((clockNow - Date.parse(security.serverTime)) / 1000) : 0))
+    : null;
+  const authenticationRemaining = security && authenticationAge !== null
+    ? Math.max(0, security.authenticationLimitSeconds - authenticationAge)
+    : null;
+  const recentReauthentication = Boolean(security?.reauthenticationRecent && authenticationRemaining !== null && authenticationRemaining > 0);
   const superAdminIdentified = Boolean(security?.superAdminIdentified);
   const canAnalyze = Boolean(
     operationStatusLoaded && !operationLoadError && control && resetAuthorized
@@ -267,24 +293,68 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     setReauthFactorId("");
     setReauthNeedsMfa(false);
     setReauthError("");
+    setReauthTechnicalDetail("");
     setReauthOpen(true);
   }
 
+  async function copyReauthenticationDetail(detail = reauthTechnicalDetail) {
+    if (!detail) return;
+    await navigator.clipboard.writeText(detail);
+    setReauthDetailCopied(true);
+    window.setTimeout(() => setReauthDetailCopied(false), 1800);
+  }
+
   async function completeReauthentication() {
+    const supabase = createSupabaseBrowserClient();
+    const { data: { session }, error: sessionError } = await supabase?.auth.getSession() ?? { data: { session: null }, error: new Error("Client Supabase indisponible") };
+    if (sessionError || !session || session.user.id !== superAdmin.id) {
+      setReauthBusy(false);
+      setReauthError("La nouvelle session du Super Admin n’a pas pu être confirmée.");
+      setReauthTechnicalDetail(JSON.stringify({ error: sessionError?.message ?? "session_missing_or_wrong_user", userId: session?.user.id ?? null, expectedUserId: superAdmin.id }, null, 2));
+      return;
+    }
+    let syncResponse: Response;
+    try {
+      syncResponse = await fetch("/api/admin/system-reset/reauth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accessToken: session.access_token, refreshToken: session.refresh_token }),
+        cache: "no-store",
+      });
+    } catch (error) {
+      setReauthBusy(false);
+      setReauthError("Le serveur n’a pas pu synchroniser la session. Vérifiez la connexion et réessayez.");
+      setReauthTechnicalDetail(error instanceof Error ? error.message : "RESET_REAUTH_SESSION_SYNC_NETWORK_ERROR");
+      return;
+    }
+    const syncBody = await syncResponse.json().catch(() => ({}));
+    if (syncBody.security) setSecurity(syncBody.security as ResetSecurity);
+    if (!syncResponse.ok || !syncBody.security?.reauthenticationRecent || !syncBody.security?.mfaVerified) {
+      setReauthBusy(false);
+      setReauthError(syncBody.error ?? "Le serveur n’a pas validé la nouvelle authentification.");
+      setReauthTechnicalDetail(JSON.stringify({
+        httpStatus: syncResponse.status,
+        security: syncBody.security ?? null,
+        detail: syncBody.detail ?? null,
+      }, null, 2));
+      return;
+    }
     setReauthBusy(false);
     setReauthOpen(false);
     setReauthPassword("");
     setReauthCode("");
     setReauthError("");
+    setReauthTechnicalDetail("");
     router.refresh();
     await loadStatus();
-    setMessage("Session renouvelée. L’état MFA et la fraîcheur de la réauthentification ont été revérifiés côté serveur.");
+    setMessage("Réauthentification vérifiée côté serveur. Le bouton Analyser est disponible pendant 10 minutes.");
     setMessageIsError(false);
   }
 
   async function submitReauthentication(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setReauthError("");
+    setReauthTechnicalDetail("");
     const supabase = createSupabaseBrowserClient();
     if (!supabase || !superAdmin.email) {
       setReauthError("La connexion sécurisée ou l’adresse e-mail du Super Admin est indisponible.");
@@ -337,6 +407,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
     }
     setReauthBusy(true);
     setReauthError("");
+    setReauthTechnicalDetail("");
     const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: reauthFactorId, code: reauthCode.trim() });
     if (error) {
       setReauthBusy(false);
@@ -545,6 +616,34 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
           <span aria-hidden="true">{item.ready ? "✓" : "○"}</span><span>{item.label}</span><strong>{item.ready ? "Validé" : "À vérifier"}</strong>
         </li>)}
       </ul>
+      <div className={`system-reset-freshness ${recentReauthentication ? "is-valid" : "is-stale"}`} aria-live="polite">
+        <p>
+          Dernière authentification : {security?.lastAuthenticationAt && authenticationAge !== null
+            ? `il y a ${Math.floor(authenticationAge / 60)} min ${authenticationAge % 60} s`
+            : "indisponible"}
+          {security && ` (limite : ${Math.floor(security.authenticationLimitSeconds / 60)} min)`}
+        </p>
+        {recentReauthentication && authenticationRemaining !== null && <p>Temps restant : {Math.floor(authenticationRemaining / 60)} min {authenticationRemaining % 60} s</p>}
+        {security && <small>Source serveur : {security.authenticationSource}; valeur : {security.lastAuthenticationAt ?? "absente"}; heure serveur : {security.serverTime}; limite : {security.authenticationLimitSeconds} s{security.freshnessError ? `; erreur claims : ${security.freshnessError}` : ""}</small>}
+        {!recentReauthentication && security && <button className="admin-submit admin-submit-secondary" type="button" onClick={() => {
+          setReauthTechnicalDetail(JSON.stringify({
+            authenticationSource: security.authenticationSource,
+            lastAuthenticationAt: security.lastAuthenticationAt,
+            authenticationAgeSeconds: security.authenticationAgeSeconds,
+            authenticationLimitSeconds: security.authenticationLimitSeconds,
+            serverTime: security.serverTime,
+            freshnessError: security.freshnessError,
+          }, null, 2));
+          void copyReauthenticationDetail(JSON.stringify({
+            authenticationSource: security.authenticationSource,
+            lastAuthenticationAt: security.lastAuthenticationAt,
+            authenticationAgeSeconds: security.authenticationAgeSeconds,
+            authenticationLimitSeconds: security.authenticationLimitSeconds,
+            serverTime: security.serverTime,
+            freshnessError: security.freshnessError,
+          }, null, 2));
+        }}>{reauthDetailCopied ? "Détail copié" : "Copier le détail technique"}</button>}
+      </div>
       {!mfaValidated || !recentReauthentication ? <div className="system-reset-reauth-action">
         <p>{!mfaValidated ? "La session doit satisfaire le contrôle MFA." : "La dernière authentification est trop ancienne pour cette opération sensible."}</p>
         <button className="admin-submit admin-submit-secondary" type="button" disabled={!superAdmin.email || reauthBusy} onClick={openReauthentication}>
@@ -572,7 +671,6 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
             <input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={reauthCode} onChange={(event) => setReauthCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required disabled={reauthBusy} />
           </label>
         </>}
-        {reauthError && <p className="form-error" role="alert">{reauthError}</p>}
         <div className="system-reset-reauth-actions">
           <button className="admin-submit" type="submit" disabled={reauthBusy || (!reauthNeedsMfa && !reauthPassword) || (reauthNeedsMfa && reauthCode.length !== 6)}>
             {reauthBusy ? <LoaderCircle size={17} className="system-reset-spinner" /> : <KeyRound size={17} />}
@@ -582,6 +680,7 @@ export function SystemResetPanel({ runtime, superAdmin }: { runtime: RuntimeStat
         </div>
         {!reauthBusy && ((!reauthNeedsMfa && !reauthPassword) || (reauthNeedsMfa && reauthCode.length !== 6)) && <p className="system-reset-button-reason">{reauthNeedsMfa ? "Saisissez le code MFA à six chiffres." : "Saisissez le mot de passe du Super Admin."}</p>}
       </form>
+      {reauthError && <div className="system-reset-reauth-error" role="alert"><p>{reauthError}</p>{reauthTechnicalDetail && <button className="admin-submit admin-submit-secondary" type="button" onClick={() => void copyReauthenticationDetail()}><Clipboard size={16} />{reauthDetailCopied ? "Détail copié" : "Copier le détail technique"}</button>}</div>}
     </section>}
 
     {control?.resetAuthorized && !control.permanentlyLocked && <section className="system-reset-test-warning" role="alert"><AlertTriangle size={19} /><div><strong>Mode test : la comptabilité peut être effacée</strong><p>Après les essais, verrouillez la réinitialisation avant la mise en service. Le verrou ne pourra être levé que directement en base.</p></div></section>}
