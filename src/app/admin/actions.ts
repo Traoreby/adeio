@@ -7,6 +7,7 @@ import { getSignedInUser, hasRequiredMfa } from "@/lib/auth";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { issueMemberToken } from "@/lib/member-qr-crypto";
 import { getSiteBaseUrl } from "@/lib/site-url";
+import { buildAuthEmailRedirect } from "@/lib/auth-email-redirect";
 import { getExecutiveTermEnd, getExecutiveTermStatus, getExecutiveTermTitle, getIndiaDateString } from "@/lib/executive-terms";
 
 const announcementSchema = z.object({
@@ -102,7 +103,7 @@ async function sendExistingMemberAccessEmail(supabase: NonNullable<Awaited<Retur
   const siteUrl = await getSiteBaseUrl();
   if (!siteUrl) return "url-site-manquante";
   if (!data.user.email_confirmed_at) {
-    const callback = `${siteUrl}/auth/verify?flow=signup&next=/mot-de-passe`;
+    const callback = buildAuthEmailRedirect(siteUrl, "signup");
     const { error: resendError } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: callback } });
     return resendError ? "envoi-email-impossible" : null;
   }
