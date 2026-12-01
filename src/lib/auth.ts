@@ -38,68 +38,6 @@ export async function hasRequiredMfa(
   return !assuranceError && assurance?.currentLevel === "aal2";
 }
 
-export async function getResetAuthStatus(
-  supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>,
-  userId: string,
-) {
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("mfa_enabled")
-    .eq("user_id", userId)
-    .maybeSingle();
-  const profileKnown = !profileError && typeof profile?.mfa_enabled === "boolean";
-  const mfaRequired = profileKnown ? profile.mfa_enabled : true;
-  let mfaVerified = profileKnown && !mfaRequired;
-
-  if (profileKnown && mfaRequired) {
-    const { data: assurance, error: assuranceError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    mfaVerified = !assuranceError && assurance?.currentLevel === "aal2";
-  }
-
-  const serverTime = Math.floor(Date.now() / 1000);
-  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
-  const claims = claimsData?.claims;
-  const authTime = Number(claims?.auth_time);
-  const amrTimes = Array.isArray(claims?.amr)
-    ? claims.amr
-        .filter((entry): entry is { method: string; timestamp: number } =>
-          typeof entry === "object"
-          && entry !== null
-          && "method" in entry
-          && (entry.method === "password" || entry.method === "totp")
-          && "timestamp" in entry
-          && typeof entry.timestamp === "number",
-        )
-        .map((entry) => entry.timestamp)
-    : [];
-  const authenticationCandidates = [
-    ...amrTimes.map((timestamp) => ({ timestamp, source: "amr" as const })),
-    ...(Number.isFinite(authTime) ? [{ timestamp: authTime, source: "auth_time" as const }] : []),
-  ].filter((candidate) => candidate.timestamp <= serverTime);
-  const latestAuthentication = authenticationCandidates.reduce<typeof authenticationCandidates[number] | null>(
-    (latest, candidate) => !latest || candidate.timestamp > latest.timestamp ? candidate : latest,
-    null,
-  );
-  const lastAuthenticationAt = latestAuthentication?.timestamp ?? null;
-  const ageSeconds = lastAuthenticationAt === null ? null : serverTime - lastAuthenticationAt;
-  const reauthenticationRecent = !claimsError
-    && ageSeconds !== null
-    && ageSeconds <= 10 * 60;
-
-  return {
-    mfaRequired,
-    mfaVerified,
-    reauthenticationRecent,
-    profileKnown,
-    lastAuthenticationAt: lastAuthenticationAt === null ? null : new Date(lastAuthenticationAt * 1000).toISOString(),
-    authenticationAgeSeconds: ageSeconds,
-    authenticationLimitSeconds: 10 * 60,
-    authenticationSource: latestAuthentication?.source ?? "unavailable",
-    serverTime: new Date(serverTime * 1000).toISOString(),
-    freshnessError: claimsError?.message ?? null,
-  };
-}
-
 export const getSignedInUser = cache(async function getSignedInUser() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { supabase: null, user: null, roles: [] as AppRole[] };
