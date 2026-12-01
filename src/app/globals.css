@@ -987,7 +987,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .site-header.is-scrolled { background: rgba(255,255,255,.995); }
 .admin-wrap { overflow-x: clip; font-size: 16px; }
 .admin-shell { grid-template-columns: minmax(0,225px) minmax(0,1fr); }
-.admin-shell.finance-shell { width: min(1600px, calc(100% - 48px)); }
+.admin-shell { width: min(1600px, calc(100% - 48px)); }
 .admin-sidebar, .admin-content, .admin-card, .admin-page-heading, .admin-form-grid > * { min-width: 0; }
 .admin-sidebar { z-index: 2; background: #fff; }
 .admin-sidebar-title span { font-size: 14px; letter-spacing: .06em; }
@@ -1135,7 +1135,6 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 @media (max-width: 760px) {
   .admin-wrap { padding-top: 18px; }
   .admin-shell { width: calc(100% - 28px); }
-  .admin-shell.finance-shell { width: calc(100% - 28px); }
   .admin-page-heading { align-items: stretch; flex-direction: column; gap: 13px; margin-bottom: 17px; }
   .admin-page-heading > .admin-submit, .admin-page-heading > a.admin-submit { width: 100%; }
   .admin-form-grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
