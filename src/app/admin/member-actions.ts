@@ -192,7 +192,7 @@ export async function createIntegratedMemberAction(_previous: CreateMemberState,
     const siteUrl = await getSiteBaseUrl();
     const callback = siteUrl
       ? existing.email_confirmed_at
-        ? `${siteUrl}/auth/verify?flow=recovery&next=/mot-de-passe`
+        ? buildAuthEmailRedirect(siteUrl, "recovery")
         : buildAuthEmailRedirect(siteUrl, "signup")
       : null;
     let emailError = !callback;

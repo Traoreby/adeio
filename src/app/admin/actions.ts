@@ -107,7 +107,9 @@ async function sendExistingMemberAccessEmail(supabase: NonNullable<Awaited<Retur
     const { error: resendError } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: callback } });
     return resendError ? "envoi-email-impossible" : null;
   }
-  const callback = `${siteUrl}/auth/verify?flow=${flow === "reactivation" ? "reactivation" : "recovery"}&next=/mot-de-passe`;
+  const callback = flow === "reactivation"
+    ? buildAuthEmailRedirect(siteUrl, "reactivation")
+    : buildAuthEmailRedirect(siteUrl, "recovery");
   const { error: recoveryError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: callback });
   return recoveryError ? "envoi-email-impossible" : null;
 }
