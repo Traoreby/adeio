@@ -6,6 +6,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { safeRedirectPath } from "@/lib/redirect";
 import type { AppRole } from "@/lib/auth";
 import { getSiteBaseUrl } from "@/lib/site-url";
+import { buildAuthEmailRedirect } from "@/lib/auth-email-redirect";
 
 const loginSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -27,11 +28,8 @@ export async function requestPasswordResetAction(input: unknown): Promise<LoginA
   const siteUrl = await getSiteBaseUrl();
   if (!siteUrl) return { error: "Le lien de récupération est momentanément indisponible." };
 
-  const callbackUrl = new URL("/auth/verify", siteUrl);
-  callbackUrl.searchParams.set("next", "/mot-de-passe");
-  callbackUrl.searchParams.set("flow", "recovery");
   const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
-    redirectTo: callbackUrl.toString(),
+    redirectTo: buildAuthEmailRedirect(siteUrl, "recovery"),
   });
   if (error?.code === "over_email_send_rate_limit" || error?.code === "over_request_rate_limit") {
     return { error: "Trop de demandes ont été envoyées. Attendez quelques minutes avant de réessayer." };
