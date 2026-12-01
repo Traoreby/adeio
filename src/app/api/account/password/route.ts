@@ -7,7 +7,11 @@ import { safeRedirectPath } from "@/lib/redirect";
 
 const passwordSchema = z.object({
   password: z.string().min(6, "Le mot de passe doit contenir au moins 6 caractères.").max(128),
+  confirmation: z.string().min(6, "Le mot de passe doit contenir au moins 6 caractères.").max(128),
   next: z.string().max(2048).optional(),
+}).refine((value) => value.password === value.confirmation, {
+  path: ["confirmation"],
+  message: "Les deux mots de passe ne correspondent pas.",
 });
 const RECOVERY_COOKIE = "adeio-password-recovery";
 const PASSWORD_FLOW_COOKIE = "adeio-password-flow";
@@ -27,7 +31,7 @@ export async function POST(request: NextRequest) {
   }
   const payload = await request.json().catch(() => null);
   const parsed = passwordSchema.safeParse(payload);
-  if (!parsed.success) return errorResponse("Mot de passe invalide.", 400);
+  if (!parsed.success) return errorResponse(parsed.error.issues[0]?.message ?? "Mot de passe invalide.", 400);
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) return errorResponse("Service non configuré.", 503);

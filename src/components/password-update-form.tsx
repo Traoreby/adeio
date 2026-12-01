@@ -32,7 +32,7 @@ export function PasswordUpdateForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ password: values.password, next: searchParams.get("next") ?? undefined }),
+        body: JSON.stringify({ password: values.password, confirmation: values.confirmation, next: searchParams.get("next") ?? undefined }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
