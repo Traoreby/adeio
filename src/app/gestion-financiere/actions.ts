@@ -171,6 +171,54 @@ export async function activateContributionPlanAction(formData: FormData) {
   redirect(`${path}?statut=plan-active`);
 }
 
+export async function updateUnstartedContributionPlanStartAction(formData: FormData) {
+  const path = "/gestion-financiere/cotisations";
+  const { supabase } = await requireOperationsManager(path);
+  const parsed = z.object({ planId: z.string().uuid(), startsOn: z.string().date() }).safeParse({
+    planId: value(formData, "plan_id"),
+    startsOn: value(formData, "starts_on"),
+  });
+  if (!parsed.success) redirect(`${path}?erreur=plan-date-invalide`);
+  const { error } = await supabase.rpc("update_unstarted_contribution_plan_start", {
+    p_plan_id: parsed.data.planId,
+    p_starts_on: parsed.data.startsOn,
+  });
+  if (error) redirect(`${path}?erreur=plan-date-bloquee`);
+  revalidatePath(path);
+  revalidatePath("/gestion-financiere/archives");
+  redirect(`${path}?statut=plan-date-modifiee`);
+}
+
+export async function attachUnstartedContributionPlanToTermAction(formData: FormData) {
+  const path = "/gestion-financiere/cotisations";
+  const { supabase } = await requireOperationsManager(path);
+  const parsed = z.object({ planId: z.string().uuid(), termId: z.string().uuid() }).safeParse({
+    planId: value(formData, "plan_id"),
+    termId: value(formData, "term_id"),
+  });
+  if (!parsed.success) redirect(`${path}?erreur=plan-rattachement-invalide`);
+  const { error } = await supabase.rpc("attach_unstarted_contribution_plan_to_term", {
+    p_plan_id: parsed.data.planId,
+    p_term_id: parsed.data.termId,
+  });
+  if (error) redirect(`${path}?erreur=plan-rattachement-impossible`);
+  revalidatePath(path);
+  revalidatePath("/gestion-financiere/archives");
+  redirect(`${path}?statut=plan-rattache`);
+}
+
+export async function deleteUnstartedContributionPlanAction(formData: FormData) {
+  const path = "/gestion-financiere/cotisations";
+  const { supabase } = await requireOperationsManager(path);
+  const planId = value(formData, "plan_id");
+  if (!z.string().uuid().safeParse(planId).success) redirect(`${path}?erreur=plan-invalide`);
+  const { data, error } = await supabase.rpc("delete_unstarted_contribution_plan", { p_plan_id: planId });
+  if (error || data !== true) redirect(`${path}?erreur=plan-suppression-bloquee`);
+  revalidatePath(path);
+  revalidatePath("/gestion-financiere/archives");
+  redirect(`${path}?statut=plan-supprime`);
+}
+
 export async function requestContributionTariffChangeAction(formData: FormData) {
   const path = "/gestion-financiere/cotisations";
   const { supabase } = await requireFinanceUser(path);
@@ -199,16 +247,41 @@ export async function reviewContributionTariffChangeAction(formData: FormData) {
 export async function generateContributionDuesAction(formData: FormData) {
   const path = "/gestion-financiere/cotisations";
   const { supabase } = await requireFinanceUser(path);
-  const parsed = z.object({ planId: z.string().uuid(), year: z.number().int().min(1900).max(2200) }).safeParse({
+  const parsed = z.object({
+    planId: z.string().uuid(),
+    year: z.number().int().min(1900).max(2200),
+    firstPeriodStart: z.string().date(),
+    confirmWarnings: z.enum(["on"]).optional(),
+  }).safeParse({
     planId: value(formData, "plan_id"),
     year: Number(value(formData, "financial_year")),
+    firstPeriodStart: value(formData, "first_period_start"),
+    confirmWarnings: value(formData, "confirm_warnings") || undefined,
   });
   if (!parsed.success) redirect(`${path}?erreur=plan-invalide`);
-  const { data, error } = await supabase.rpc("generate_contribution_dues_inr", { p_plan_id: parsed.data.planId, p_year: parsed.data.year });
+  const { data, error } = await supabase.rpc("generate_contribution_dues_inr", {
+    p_plan_id: parsed.data.planId,
+    p_year: parsed.data.year,
+    p_first_period_start: parsed.data.firstPeriodStart,
+    p_confirm_warnings: parsed.data.confirmWarnings === "on",
+  });
   if (error) redirect(`${path}?erreur=generation-impossible`);
   revalidatePath(path);
   revalidatePath("/espace-membre/cotisations");
   redirect(`${path}?annee=${parsed.data.year}&statut=${encodeURIComponent(`${data ?? 0}-mois-de-cotisation-genere(s)`)}`);
+}
+
+export async function previewContributionDuesAction(planId: string, firstPeriodStart: string) {
+  const path = "/gestion-financiere/cotisations";
+  const { supabase } = await requireOperationsManager(path);
+  const parsed = z.object({ planId: z.string().uuid(), firstPeriodStart: z.string().date() }).safeParse({ planId, firstPeriodStart });
+  if (!parsed.success) return { preview: null, error: "Les informations de l’aperçu sont invalides." };
+  const { data, error } = await supabase.rpc("preview_contribution_dues_for_plan", {
+    p_plan_id: parsed.data.planId,
+    p_first_period_start: parsed.data.firstPeriodStart,
+  });
+  if (error) return { preview: null, error: "Impossible de calculer cet aperçu. Vérifiez que le plan est lié à un mandat en cours." };
+  return { preview: data?.[0] ?? null, error: null };
 }
 
 export async function recordContributionPaymentAction(formData: FormData) {

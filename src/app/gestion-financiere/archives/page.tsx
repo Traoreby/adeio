@@ -57,12 +57,12 @@ export default async function FinancialArchivesPage({ searchParams }: Props) {
           <span className={`status-chip ${state === "Terminé" ? "draft" : ""}`}>{state}</span>
           <Link className="text-link" href={`/gestion-financiere/archives/${term.id}`}>Consulter <ArrowRight size={14} /></Link>
         </article>;
-      })}</div> : <div className="admin-empty">Aucun mandat n’est enregistré. Les historiques ne seront pas rattachés artificiellement à un mandat.</div>}
+      })}</div> : <div className="admin-empty archive-no-terms">Créez d&apos;abord le mandat du bureau en fonction pour y rattacher les cotisations. <Link href="/admin/bureau" className="text-link">Créer le mandat du Bureau exécutif <ArrowRight size={14} /></Link><span>Aucun plan historique ne sera rattaché automatiquement.</span></div>}
     </section>
 
     {unlinkedPlans.length > 0 && <section className="admin-card archive-unlinked-plans">
       <div className="admin-card-heading"><div><h2>Plans sans mandat associé</h2><p>Ces plans restent consultables séparément. Aucun rattachement historique n’a été inventé.</p></div></div>
-      <div className="admin-list">{unlinkedPlans.map((plan) => <article className="admin-list-row" key={plan.id}><div><h3>{plan.name}</h3><p>{formatFinancialDate(plan.starts_on)} – {plan.ends_on ? formatFinancialDate(plan.ends_on) : "Fin non renseignée"} · {formatHistoricalAmount(plan.currency_code === "INR" ? plan.amount_inr : plan.amount_fcfa, plan.currency_code)} par mois</p></div><span className={`status-chip ${plan.status === "finished" ? "draft" : ""}`}>{plan.status === "active" ? "Actif" : plan.status === "finished" ? "Terminé" : "Brouillon"}</span><Link className="text-link" href={`/gestion-financiere/archives/${plan.id}`}>Consulter <ArrowRight size={14} /></Link></article>)}</div>
+      <div className="admin-list">{unlinkedPlans.map((plan) => <article className="admin-list-row" key={plan.id}><div><h3>{plan.name}</h3><p>{formatFinancialDate(plan.starts_on)} – {plan.ends_on ? formatFinancialDate(plan.ends_on) : "Fin non renseignée"} · {formatHistoricalAmount(plan.currency_code === "INR" ? plan.amount_inr : plan.amount_fcfa, plan.currency_code)} par mois</p></div><span className={`status-chip ${plan.status === "finished" ? "draft" : ""}`}>{plan.status === "active" ? "Actif" : plan.status === "finished" ? "Terminé" : "Brouillon"}</span><Link className="text-link" href={`/gestion-financiere/archives/${plan.id}`}>Consulter <ArrowRight size={14} /></Link>{termRows.length > 0 && <Link className="text-link" href="/gestion-financiere/cotisations">Gérer le rattachement <ArrowRight size={14} /></Link>}</article>)}</div>
     </section>}
   </>;
 }

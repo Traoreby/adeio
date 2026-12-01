@@ -1001,6 +1001,21 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .finance-plan-card { display: grid; gap: 14px; padding: 18px; border: 1px solid #dce6df; border-radius: 14px; background: #fff; }
 .finance-plan-card .admin-card-heading { margin: 0; }
 .finance-plan-card h3 { margin: 0; color: #203329; font-size: 18px; }
+.contribution-plan-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); align-items: end; gap: 12px; padding-top: 14px; border-top: 1px solid #e3e9e4; }
+.contribution-plan-control-form { display: grid; align-content: start; gap: 9px; min-width: 0; }
+.contribution-plan-control-form label, .contribution-generation-panel > label { display: grid; gap: 6px; color: #27342c; font-size: 14px; font-weight: 700; }
+.contribution-plan-control-form input, .contribution-plan-control-form select, .contribution-generation-panel select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border: 1px solid #cbd6ce; border-radius: 10px; background: #fff; color: #202b24; font: inherit; font-size: 16px; }
+.contribution-plan-delete { justify-self: start; min-height: 44px; color: #9b331f; }
+.contribution-plan-financial-state { grid-column: 1 / -1; margin: 0; color: #4d5b52; font-size: 14px; }
+.contribution-generation-panel { display: grid; gap: 12px; max-width: 760px; padding: 16px; border: 1px solid #dce6df; border-radius: 12px; background: #fbfdfb; }
+.contribution-generation-summary { padding: 12px 14px; border: 1px solid #dce6df; border-radius: 10px; background: #fff; }
+.contribution-generation-summary h4 { margin: 0 0 8px; color: #203329; font-size: 16px; }
+.contribution-generation-summary p { margin: 4px 0; }
+.contribution-generation-warning { margin-top: 10px; padding: 11px 13px; border-left: 4px solid #e88313; background: #fff6e9; color: #503a1e; font-size: 14px; line-height: 1.5; }
+.contribution-generation-confirm { display: flex !important; grid-template-columns: 18px 1fr; align-items: start; gap: 9px !important; font-size: 14px !important; }
+.contribution-generation-confirm input { width: 18px; height: 18px; margin-top: 2px; }
+.archive-no-terms { display: grid; justify-items: start; gap: 8px; }
+.archive-no-terms span { color: #4b5850; font-size: 14px; }
 .tariff-request { padding-top: 12px; border-top: 1px solid #e3e9e4; }
 .tariff-request summary { cursor: pointer; color: #006b40; font-weight: 700; }
 .tariff-review-actions { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
