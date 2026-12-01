@@ -1369,3 +1369,21 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   .member-arrears-plan-row { grid-template-columns: minmax(0, 1fr); }
   .member-arrears-amounts, .member-arrears-plan-row > .text-link { grid-column: auto; grid-row: auto; }
 }
+
+.contribution-payment-history-actions { display: grid; justify-items: end; gap: 12px; min-width: 210px; }
+.contribution-payment-correction-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.correction-action-button { min-height: 48px; padding: 10px 16px; font-size: 14px; }
+.contribution-payment-corrected { color: #075d3d !important; font-size: 14px !important; font-weight: 650; }
+.contribution-payment-correction-dialog { width: min(640px, calc(100vw - 28px)); max-height: min(88vh, 860px); overflow: auto; padding: 24px; border: 1px solid #d8e3dc; border-radius: 20px; color: #17231a; box-shadow: 0 20px 80px rgb(16 38 27 / 24%); }
+.contribution-payment-correction-dialog::backdrop { background: rgb(17 32 23 / 55%); }
+.contribution-payment-correction-dialog h2 { margin: 0; font-size: 22px; }
+.contribution-payment-correction-dialog p { margin: 4px 0 12px; font-size: 14px; line-height: 1.55; }
+.contribution-payment-correction-dialog label { display: grid; gap: 7px; font-size: 14px; font-weight: 650; }
+.contribution-payment-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+.danger-submit { background: #a12d25 !important; }
+@media (max-width: 760px) {
+  .contribution-payment-history-actions { justify-items: stretch; width: 100%; min-width: 0; }
+  .contribution-payment-correction-actions { justify-content: flex-start; }
+  .contribution-payment-dialog-actions > button { flex: 1 1 100%; }
+  .contribution-payment-correction-dialog { padding: 18px; }
+}

@@ -338,6 +338,85 @@ export async function recordContributionPaymentAction(formData: FormData) {
   redirect(`${path}?annee=${parsed.data.financialYear}&statut=paiement-enregistre${reference ? `&reference=${encodeURIComponent(reference)}` : ""}`);
 }
 
+export async function correctContributionPaymentAction(formData: FormData) {
+  const paymentId = value(formData, "payment_id");
+  const memberId = value(formData, "member_id");
+  const year = value(formData, "financial_year");
+  const path = `/gestion-financiere/cotisations/${encodeURIComponent(memberId)}?annee=${encodeURIComponent(year)}`;
+  const { supabase } = await requireFinanceUser(path);
+  const parsed = z.object({
+    paymentId: z.string().uuid(),
+    memberId: z.string().uuid(),
+    paidOn: z.string().date(),
+    amountInr: z.number().int().positive().max(1_000_000_000_000),
+    method: z.enum(["cash", "online"]),
+    note: z.string().max(500),
+    reason: z.string().trim().min(10).max(1000),
+  }).safeParse({
+    paymentId,
+    memberId,
+    paidOn: value(formData, "paid_on"),
+    amountInr: toAmount(value(formData, "amount_inr")),
+    method: value(formData, "payment_method"),
+    note: value(formData, "note"),
+    reason: value(formData, "reason"),
+  });
+  if (!parsed.success) redirect(`${path}&erreur=correction-paiement-invalide`);
+  const { data, error } = await supabase.rpc("correct_contribution_payment", {
+    p_payment_id: parsed.data.paymentId,
+    p_paid_on: parsed.data.paidOn,
+    p_amount_inr: parsed.data.amountInr,
+    p_payment_method: parsed.data.method,
+    p_note: parsed.data.note || null,
+    p_reason: parsed.data.reason,
+  });
+  if (error) {
+    const key = error.code === "42501" ? "paiement-correction-acces-refuse"
+      : error.code === "55000" ? "paiement-bilan-publie"
+        : error.code === "23514" ? "paiement-correction-solde"
+          : "correction-paiement-impossible";
+    redirect(`${path}&erreur=${key}`);
+  }
+  if (!data?.length) redirect(`${path}&erreur=correction-paiement-impossible`);
+  revalidatePath("/gestion-financiere/cotisations");
+  revalidatePath(`/gestion-financiere/cotisations/${parsed.data.memberId}`);
+  revalidatePath("/gestion-financiere/arrieres");
+  revalidatePath("/gestion-financiere/archives");
+  revalidatePath("/gestion-financiere/operations");
+  revalidatePath("/finances");
+  revalidatePath("/espace-membre/cotisations");
+  redirect(`${path}&statut=paiement-corrige`);
+}
+
+export async function deleteContributionPaymentAction(formData: FormData) {
+  const paymentId = value(formData, "payment_id");
+  const memberId = value(formData, "member_id");
+  const year = value(formData, "financial_year");
+  const path = `/gestion-financiere/cotisations/${encodeURIComponent(memberId)}?annee=${encodeURIComponent(year)}`;
+  const { supabase } = await requireFinanceUser(path);
+  const parsed = z.object({ paymentId: z.string().uuid(), memberId: z.string().uuid(), reason: z.string().trim().min(10).max(1000) })
+    .safeParse({ paymentId, memberId, reason: value(formData, "reason") });
+  if (!parsed.success) redirect(`${path}&erreur=suppression-paiement-invalide`);
+  const { error } = await supabase.rpc("delete_contribution_payment", {
+    p_payment_id: parsed.data.paymentId,
+    p_reason: parsed.data.reason,
+  });
+  if (error) {
+    const key = error.code === "42501" ? "paiement-correction-acces-refuse"
+      : error.code === "55000" ? "paiement-bilan-publie"
+        : "suppression-paiement-impossible";
+    redirect(`${path}&erreur=${key}`);
+  }
+  revalidatePath("/gestion-financiere/cotisations");
+  revalidatePath(`/gestion-financiere/cotisations/${parsed.data.memberId}`);
+  revalidatePath("/gestion-financiere/arrieres");
+  revalidatePath("/gestion-financiere/archives");
+  revalidatePath("/gestion-financiere/operations");
+  revalidatePath("/finances");
+  revalidatePath("/espace-membre/cotisations");
+  redirect(`${path}&statut=paiement-supprime`);
+}
+
 export async function setContributionDueConcernStatusAction(input: { dueId: string; isNotConcerned: boolean; reason: string }) {
   const path = "/gestion-financiere/cotisations";
   const { supabase } = await requireFinanceUser(path);
