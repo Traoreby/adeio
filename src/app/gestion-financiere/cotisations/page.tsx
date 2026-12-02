@@ -30,20 +30,21 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
   const validStatus = ["up_to_date", "partial", "overdue"].includes(params.situation ?? "") ? params.situation! : null;
   const search = params.q?.trim().slice(0, 80) ?? "";
   const planFilter = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.plan ?? "") ? params.plan : undefined;
-  const [{ data: plans }, { data: terms }, { data: members, error: recoveryMembersError }, { data: ledger }, { data: totalsRows }, { data: monthTotalsRows }, { data: tariffChanges }] = await Promise.all([
+  const [{ data: plans }, { data: terms, error: termsError }, { data: members, error: recoveryMembersError }, { data: ledger }, { data: tariffChanges }] = await Promise.all([
     supabase.from("contribution_plans").select("id,name,amount_inr,starts_on,ends_on,is_active,status,executive_term_id,first_due_period_start").eq("currency_code", "INR").order("starts_on", { ascending: false }).limit(50),
     supabase.from("executive_terms").select("id,title,starts_on,ends_on,is_current").not("ends_on", "is", null).order("starts_on", { ascending: false }).limit(50),
     planFilter ? supabase.rpc("get_finance_plan_payment_members", { p_plan_id: planFilter, p_member_id: null }) : supabase.rpc("get_finance_recovery_members", { p_year: year, p_member_id: null }),
     supabase.rpc("get_contribution_year_summary", { p_year: year, p_search: search || null, p_status: validStatus, p_limit: pageSize, p_offset: (page - 1) * pageSize }),
-    supabase.rpc("get_contribution_year_totals", { p_year: year }),
-    supabase.rpc("get_contribution_month_status_totals", { p_year: year }),
     supabase.from("contribution_plan_tariff_changes").select("id,plan_id,old_amount_inr,new_amount_inr,effective_from,reason,impact_snapshot,status,requested_at,review_note").order("requested_at", { ascending: false }).limit(50),
   ]);
   const eligibleMembers = (members ?? []) as MemberOption[];
   const rows = (ledger ?? []) as LedgerMember[];
   const totalCount = rows[0]?.total_count ?? 0;
-  const totals = totalsRows?.[0];
-  const monthTotals = monthTotalsRows?.[0];
+  const currentTerm = terms?.find(term => term.starts_on <= localToday && term.ends_on >= localToday);
+  const { data: termTotals, error: termTotalsError } = currentTerm
+    ? await supabase.rpc("get_finance_contribution_term_overview", { p_term_id: currentTerm.id })
+    : { data: null, error: null };
+  const totals = termTotals?.[0];
   const canManagePlans = roles.some((role) => role === "treasurer" || role === "super_admin");
   const isSuperAdmin = roles.includes("super_admin");
   const planControls = canManagePlans ? await Promise.all((plans ?? []).map(async (plan) => {
@@ -127,15 +128,22 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
     {params.statut && <div role="status" className="form-success finance-alert">{({"plan-cree":"Plan de cotisation créé pour le mandat.","plan-active":"Plan activé.","plan-date-modifiee":"Date de début du plan mise à jour.","plan-rattache":"Plan rattaché au mandat sans réécrire ses dates ni ses écritures.","plan-supprime":"Plan sans activité financière supprimé ; sa trace est conservée dans le journal d’audit.","tarif-demande":"Demande tarifaire envoyée au Super Admin.","tarif-approuve":"Nouveau tarif approuvé et appliqué aux échéances futures admissibles.","tarif-refuse":"Demande tarifaire refusée.","paiement-enregistre":"Paiement enregistré selon la répartition choisie."} as Record<string,string>)[params.statut] ?? params.statut.replaceAll("-", " ")}</div>}
     {params.erreur && alerts[params.erreur] && <div role="alert" className="form-error finance-alert">{alerts[params.erreur]}</div>}
 
-    <div className="admin-stats finance-stats contribution-overview">
-      <div className="admin-stat"><span>Total des cotisations attendues</span><strong>{formatInr(totals?.total_claim_inr)}</strong></div>
-      <div className="admin-stat"><span>Total encaissé</span><strong>{formatInr(totals?.total_paid_inr)}</strong></div>
-      <div className="admin-stat"><span>Total restant à payer</span><strong>{formatInr(Math.max(0, Number(totals?.total_claim_inr ?? 0) - Number(totals?.total_paid_inr ?? 0)))}</strong></div>
-      <div className="admin-stat"><span>Membres à jour</span><strong>{totals?.up_to_date_members ?? 0}</strong></div>
-      <div className="admin-stat"><span>Membres avec un solde</span><strong>{totals?.members_with_balance ?? 0}</strong></div>
-      <div className="admin-stat"><span>Mois impayés</span><strong>{monthTotals?.unpaid_months ?? 0}</strong></div>
-      <div className="admin-stat"><span>Mois partiellement payés</span><strong>{monthTotals?.partially_paid_months ?? 0}</strong></div>
-    </div>
+    <section aria-labelledby="contribution-term-overview">
+      <h2 id="contribution-term-overview">Cotisations du mandat en cours</h2>
+      {termsError || termTotalsError || (currentTerm && !totals) ? <p role="alert">Les indicateurs du mandat sont indisponibles.</p> : !currentTerm ? <p>Aucun mandat en cours.</p> : <>
+        <p>{currentTerm.title} · {formatFinancialDate(currentTerm.starts_on)} – {formatFinancialDate(currentTerm.ends_on)}</p>
+        <p>Ces indicateurs couvrent le mandat entier. Le filtre annuel ci-dessous agit sur le suivi détaillé.</p>
+        <div className="admin-stats finance-stats contribution-overview">
+          <div className="admin-stat"><span>Total des cotisations attendues</span><strong>{formatInr(totals.expected_inr)}</strong></div>
+          <div className="admin-stat"><span>Total encaissé</span><strong>{formatInr(totals.collected_inr)}</strong></div>
+          <div className="admin-stat"><span>Total restant à payer</span><strong>{formatInr(totals.remaining_inr)}</strong></div>
+          <div className="admin-stat"><span>Membres à jour</span><strong>{totals.members_paid}</strong></div>
+          <div className="admin-stat"><span>Membres avec un solde</span><strong>{totals.members_with_balance}</strong></div>
+          <div className="admin-stat"><span>Mois impayés</span><strong>{totals.unpaid_months}</strong></div>
+        </div>
+        <p>Les mois impayés incluent les périodes futures et les paiements partiels. Ils ne représentent pas tous des retards.</p>
+      </>}
+    </section>
 
     <div className="contribution-toolbox">
       <details className="admin-card contribution-tool" open={Boolean(params.membre || planFilter)}><summary><CirclePlus size={19} /> Enregistrer un paiement</summary><p>Choisissez les échéances échues ou futures et répartissez vous-même le montant reçu. Les membres archivés apparaissent uniquement s’ils ont une échéance échue avec un solde restant.</p><nav aria-label="Périmètre des paiements"><Link href={`?annee=${year}`}>Par année financière</Link>{(plans ?? []).map(plan => <p key={plan.id}><Link aria-current={plan.id === planFilter ? "page" : undefined} href={`?annee=${year}&plan=${plan.id}`}>{plan.name} — mandat entier</Link></p>)}</nav>{!planFilter && financialYearsError ? <div className="admin-empty">Impossible d’ouvrir le formulaire tant que le référentiel des années financières n’est pas disponible.</div> : recoveryMembersError ? <div role="alert" className="form-error">La liste des membres à recouvrer n’a pas pu être chargée. Vérifiez que la migration locale des fonctions de recouvrement est appliquée à la base de test.</div> : eligibleMembers.length ? <ContributionPaymentForm key={planFilter ?? year} planId={planFilter} members={eligibleMembers} financialYears={financialYears} initialYear={year} initialMemberId={eligibleMembers.some((member) => member.id === params.membre) ? params.membre : ""} /> : <div className="admin-empty">Aucun membre ne possède d’échéance INR avec un solde pouvant être encaissé dans cette sélection.</div>}</details>
