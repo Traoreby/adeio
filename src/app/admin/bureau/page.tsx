@@ -6,6 +6,7 @@ import { getSignedInUser } from "@/lib/auth";
 import { getExecutiveTermEnd, getExecutiveTermStatus, getIndiaDateString } from "@/lib/executive-terms";
 import { formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { DeleteExecutiveTermForm } from "@/components/delete-executive-term-form";
 
 export const metadata: Metadata = { title: "Administration du bureau" };
 
@@ -21,6 +22,7 @@ type ExecutiveAssignment = {
 
 const messages: Record<string, string> = {
   "mandat-cree": "Le mandat a été créé avec ses dates calculées. Vous pouvez maintenant attribuer les postes.",
+  "mandat-supprime": "Le mandat terminé a été supprimé. Les plans vides ont été détachés et conservés.",
   "affectation-ajoutee": "La fonction a été attribuée.",
   "affectation-retiree": "L’affectation a été retirée.",
 };
@@ -32,6 +34,9 @@ const errors: Record<string, string> = {
   "affectation-impossible": "L’affectation n’a pas pu être enregistrée.",
   "suppression-impossible": "L’affectation n’a pas pu être retirée.",
   "historique-protege": "Les affectations d’un mandat terminé sont conservées dans l’historique.",
+  "mandat-finance-protege": "Ce mandat possède des échéances ou un historique financier. Il est conservé afin de préserver les archives et le rattachement des cotisations.",
+  "mandat-suppression-motif": "Un motif d’au moins 10 caractères est obligatoire.",
+  "mandat-suppression-impossible": "Le mandat n’a pas pu être supprimé. Un mandat actif, futur ou lié à un historique financier est protégé.",
 };
 
 function relationOne<T>(value: T | T[] | null) {
@@ -77,7 +82,7 @@ export default async function AdminBureauPage({ searchParams }: PageProps) {
       const termAssignments = assignments.filter((assignment) => assignment.term_id === term.id);
       const status = statuses.get(term.id);
       const statusLabel = status === "current" ? "En cours" : status === "upcoming" ? "À venir" : "Terminé";
-      return <section className="admin-list-row executive-term-history" key={term.id}><div><h3>{term.title}</h3><p>Du {formatDate(term.starts_on)} au {formatDate(term.ends_on ?? getExecutiveTermEnd(term.starts_on))}</p>{termAssignments.length ? <ul className="executive-history-roster">{termAssignments.map((assignment) => { const position = relationOne(assignment.position); const member = relationOne(assignment.member); return <li key={assignment.id}><strong>{position?.title ?? "Fonction"}</strong><span>{[member?.first_name, member?.last_name].filter(Boolean).join(" ")} · {member?.member_number}</span></li>; })}</ul> : <p>Aucune affectation enregistrée.</p>}</div><span className={`status-chip ${status === "ended" ? "draft" : ""}`}>{statusLabel}</span></section>;
+      return <section className="admin-list-row executive-term-history" key={term.id}><div><h3>{term.title}</h3><p>Du {formatDate(term.starts_on)} au {formatDate(term.ends_on ?? getExecutiveTermEnd(term.starts_on))}</p>{termAssignments.length ? <ul className="executive-history-roster">{termAssignments.map((assignment) => { const position = relationOne(assignment.position); const member = relationOne(assignment.member); return <li key={assignment.id}><strong>{position?.title ?? "Fonction"}</strong><span>{[member?.first_name, member?.last_name].filter(Boolean).join(" ")} · {member?.member_number}</span></li>; })}</ul> : <p>Aucune affectation enregistrée.</p>}{canCreateTerm && status === "ended" && <DeleteExecutiveTermForm termId={term.id} title={term.title} />}</div><span className={`status-chip ${status === "ended" ? "draft" : ""}`}>{statusLabel}</span></section>;
     }) : <div className="admin-empty">L’historique apparaîtra après la création du premier mandat.</div>}</div></div>
   </>;
 }

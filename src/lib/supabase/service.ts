@@ -1,11 +1,17 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 
-export function createSupabaseServiceClient() {
+export function createSupabaseServiceClient(options?: { timeoutMs: number }) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceKey) return null;
-  return createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  return createClient(url, serviceKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    ...(options ? { global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+      ...init,
+      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(options.timeoutMs)]) : AbortSignal.timeout(options.timeoutMs),
+    }) } } : {}),
+  });
 }
 
 function validMemberPhotoPath(path: string | null | undefined): path is string {

@@ -1301,6 +1301,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .executive-history-roster li { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #34453a; font-size: 14px; }
 .executive-history-roster li strong { color: #18251d; }
 .executive-term-history > .status-chip { flex: 0 0 auto; }
+.executive-term-delete-form { display: grid; gap: 8px; width: min(100%, 520px); margin-top: 12px; }
+.executive-term-delete-form label { display: grid; gap: 6px; color: #34453a; font-size: 14px; }
+.executive-term-delete-form input { min-height: 46px; padding: 10px 12px; border: 1px solid #aeb8b0; border-radius: 9px; font: inherit; font-size: 16px; }
+.executive-term-delete-form button { min-height: 48px; }
+.executive-term-delete-form button:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 640px) {
   .executive-term-history { gap: 8px; }
   .executive-term-history > .status-chip { align-self: flex-start; }
@@ -1444,3 +1449,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
   .contribution-payment-dialog-actions > button { flex: 1 1 100%; }
   .contribution-payment-correction-dialog { padding: 18px; }
 }
+.member-deletion-form { display: grid; gap: 1rem; min-width: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.member-deletion-form label { display: grid; gap: .5rem; }
+.member-deletion-form input:not([type="checkbox"]), .member-deletion-form select, .member-deletion-form textarea { width: 100%; min-width: 0; min-height: 48px; font-size: 16px; }
+.member-deletion-form button { min-height: 48px; font-size: 16px; white-space: normal; }
+.member-deletion-form p, .member-deletion-form li { font-size: 14px; }

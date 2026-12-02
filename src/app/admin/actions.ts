@@ -377,3 +377,18 @@ export async function removeExecutiveMemberAction(formData: FormData) {
   revalidatePath("/bureau"); revalidatePath("/admin/bureau");
   redirect("/admin/bureau?statut=affectation-retiree");
 }
+
+export async function deleteExecutiveTermAction(formData: FormData) {
+  const { supabase, user, roles } = await getSignedInUser();
+  if (!supabase || !user) redirect("/connexion?next=/admin/bureau");
+  if (!roles.includes("super_admin")) redirect("/espace-membre?erreur=acces-refuse");
+  if (!await hasRequiredMfa(supabase, user.id)) redirect("/auth/mfa?next=%2Fadmin%2Fbureau");
+  const parsed = z.object({ id: idSchema, reason: z.string().trim().min(10).max(1000) }).safeParse({
+    id: toStringValue(formData, "term_id"), reason: toStringValue(formData, "reason"),
+  });
+  if (!parsed.success) redirect("/admin/bureau?erreur=mandat-suppression-motif");
+  const { error } = await supabase.rpc("delete_executive_term", { p_term_id: parsed.data.id, p_reason: parsed.data.reason });
+  if (error) redirect(`/admin/bureau?erreur=${encodeURIComponent(error.message.includes("historique financier") ? "mandat-finance-protege" : "mandat-suppression-impossible")}`);
+  revalidatePath("/bureau"); revalidatePath("/admin/bureau"); revalidatePath("/gestion-financiere/archives"); revalidatePath("/gestion-financiere/cotisations");
+  redirect("/admin/bureau?statut=mandat-supprime");
+}

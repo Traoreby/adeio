@@ -9,24 +9,7 @@ import {
 } from "@/app/gestion-financiere/actions";
 
 export type OperationCategoryOption = { id: string; name: string; direction: "income" | "expense" };
-export type OperationChainItem = {
-  root_id: string;
-  id: string;
-  depth: number;
-  occurred_on: string;
-  direction: string;
-  label: string;
-  amount_fcfa: number | null;
-  amount_inr: number | null;
-  currency_code: string;
-  correction_of: string | null;
-  correction_kind: string | null;
-  is_published: boolean;
-  corrected_at: string | null;
-  corrected_by: string | null;
-  corrected_by_name: string | null;
-  correction_reason: string | null;
-};
+import type { OperationChainItem } from "@/lib/financial-transaction-chain";
 
 type Props = {
   transactionId: string;
@@ -34,7 +17,7 @@ type Props = {
   direction: "income" | "expense";
   label: string;
   amount: number;
-  currency: "INR" | "XOF";
+  currency: "INR";
   paymentMethod: string;
   categoryId: string | null;
   quantity: number | null;
@@ -93,7 +76,9 @@ export function FinancialTransactionActions(props: Props) {
       <button type="button" className="button-secondary financial-transaction-action-button" onClick={() => open("correct")}><Pencil size={15} /> Corriger</button>
       <button type="button" className="button-secondary financial-transaction-action-button" onClick={() => open("cancel")}><Ban size={15} /> Annuler</button>
     </>}
-    {canDeleteChain && <button type="button" className="button-danger financial-transaction-action-button" onClick={() => open("delete")}><Trash2 size={15} /> Supprimer</button>}
+    {canDeleteChain && <button type="button" className="button-danger financial-transaction-action-button" onClick={() => open("delete")} disabled={!props.chain.some((entry) => entry.id === props.transactionId) || props.chain.length > 500}><Trash2 size={15} /> Supprimer</button>}
+    {canDeleteChain && !props.chain.some((entry) => entry.id === props.transactionId) && <small className="financial-transaction-action-note">L’aperçu de la chaîne n’a pas pu être chargé. Rechargez la page avant de supprimer.</small>}
+    {canDeleteChain && props.chain.length > 500 && <small className="financial-transaction-action-note">La chaîne dépasse la limite d’aperçu. Aucune suppression n’est proposée.</small>}
     {props.linkedToContributionPayment && <small className="financial-transaction-action-note">Paiement de cotisation : corrigez-le depuis Cotisations.</small>}
     {!props.linkedToContributionPayment && props.correctionOf && props.correctionKind === "reversal" && <small className="financial-transaction-action-note">Écriture rectificative : elle ne peut pas être traitée isolément.</small>}
     {!props.linkedToContributionPayment && props.hasChildren && <small className="financial-transaction-action-note">Une écriture liée existe. Corrigez la dernière opération recréée.</small>}
@@ -109,11 +94,12 @@ export function FinancialTransactionActions(props: Props) {
       </p>
       {action === "delete" && <div className="financial-transaction-chain-preview"><strong>Aperçu des écritures liées qui seront supprimées</strong>
         <ul>{props.chain.map((entry) => <li key={`${entry.root_id ?? "chain"}-${entry.id}`} style={{ marginInlineStart: `${Math.min(entry.depth, 5) * 14}px` }}>
-          {entry.occurred_on} · {entry.direction === "income" ? "Recette" : "Dépense"} · {entry.label} · {entry.currency_code === "INR" ? "₹" : "FCFA "}{Number(entry.currency_code === "INR" ? entry.amount_inr : entry.amount_fcfa ?? 0).toLocaleString("en-IN")}
+          {entry.occurred_on} · {entry.direction === "income" ? "Recette" : "Dépense"} · {entry.label} · ₹{Number(entry.amount_inr ?? 0).toLocaleString("en-IN")}
         </li>)}</ul>
       </div>}
       <form action={serverAction} onSubmit={confirmSubmit} className="financial-transaction-dialog-form">
         <input type="hidden" name="transaction_id" value={props.transactionId} />
+        {action === "delete" && <input type="hidden" name="expected_transaction_ids" value={JSON.stringify(props.chain.map((entry) => entry.id))} />}
         {action === "correct" && <>
           <label>Date<input name="occurred_on" type="date" required value={date} onChange={(event) => setDate(event.target.value)} /></label>
           <label>Catégorie<select name="category_id" required value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
@@ -122,7 +108,7 @@ export function FinancialTransactionActions(props: Props) {
           <label>Libellé<input name="label" required minLength={3} maxLength={180} value={label} onChange={(event) => setLabel(event.target.value)} /></label>
           <div className="financial-transaction-dialog-grid"><label>Quantité<input name="quantity" type="number" min="0.01" step="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
             <label>Prix unitaire<input name="unit_price" type="number" min="0" step="0.01" value={unitPrice} onChange={(event) => setUnitPrice(event.target.value)} /></label></div>
-          <div className="financial-transaction-dialog-grid"><label>Montant ({props.currency === "INR" ? "INR ₹" : "XOF"})<input name="amount" type="number" required min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+          <div className="financial-transaction-dialog-grid"><label>Montant (INR ₹)<input name="amount" type="number" required min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
             <label>Moyen de paiement<select name="payment_method" required value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>{methodOptions.map(([value, title]) => <option key={value} value={value}>{title}</option>)}</select></label></div>
           <small>Le montant est enregistré tel que saisi; il n’est pas remplacé par quantité × prix unitaire.</small>
         </>}

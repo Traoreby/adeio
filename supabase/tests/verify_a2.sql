@@ -32,6 +32,8 @@ create temporary table a2_test_transactions(
   primary key(role_name,action_name)
 ) on commit drop;
 
+grant select on a2_test_users, a2_test_transactions to authenticated, service_role;
+
 create or replace function pg_temp.assert_rejected(statement text, expected_state text)
 returns void language plpgsql as $$
 declare actual_state text;
@@ -71,8 +73,8 @@ end;
 $$;
 
 -- Payment-origin operations are immutable through the operation RPCs.
-insert into public.members(id,member_number,first_name,last_name,joined_year,status)
-values ('a2000000-0000-4000-8000-000000000020','ADEIO-2026-A2T1','A2','Fixture',2026,'active');
+insert into public.members(id,member_number,first_name,last_name,joined_year,exit_year,status)
+values ('a2000000-0000-4000-8000-000000000020','ADEIO-2026-A2T1','A2','Fixture',2026,2200,'active');
 insert into public.financial_transactions(
   id,occurred_on,direction,category_id,label,amount_fcfa,amount_inr,currency_code,payment_method,is_published,published_at
 ) values (
@@ -86,11 +88,25 @@ insert into public.contribution_payments(
   'a2000000-0000-4000-8000-000000000020',date '2026-03-10',null,700,'INR','online',
   'a2000000-0000-4000-8000-000000000021','A2-TEST-PAYMENT'
 );
+-- Complete allocation fixture; validate deferred constraints before ROLLBACK.
+select set_config('request.jwt.claims',jsonb_build_object('sub',(select user_id from a2_test_users where role_name='super_admin'),'role','authenticated','aal','aal2')::text,true);
+insert into public.executive_terms(id,title,starts_on,ends_on,is_current)
+values('a2000000-0000-4000-8000-000000000060','A2 historical dues','1997-01-01','1997-12-31',false);
+do $$ declare v_plan uuid; v_due uuid; begin
+ v_plan:=public.create_contribution_plan_for_term('a2000000-0000-4000-8000-000000000060',700);
+ insert into public.contribution_dues(member_id,plan_id,period_start,period_end,due_on,amount_due_fcfa,amount_due_inr,currency_code)
+ values('a2000000-0000-4000-8000-000000000020',v_plan,'1997-01-01','1997-01-31','1997-01-31',null,700,'INR') returning id into v_due;
+ insert into public.contribution_allocations(payment_id,due_id,member_id,amount_fcfa,amount_inr)
+ select p.id,v_due,p.member_id,null,700 from public.contribution_payments p where p.financial_transaction_id='a2000000-0000-4000-8000-000000000021';
+end $$;
+
 do $$
 begin
   perform set_config('request.jwt.claims',jsonb_build_object('sub',(select user_id from a2_test_users where role_name='treasurer'),'role','authenticated','aal','aal2')::text,true);
   perform pg_temp.assert_rejected(
     'select public.cancel_financial_transaction(''a2000000-0000-4000-8000-000000000021'',''Motif paiement A2 assez long'')','55000');
+  perform pg_temp.assert_rejected(
+    'select public.delete_financial_transaction(''a2000000-0000-4000-8000-000000000021'',''Motif paiement A2 assez long'',array[''a2000000-0000-4000-8000-000000000021''::uuid])','55000');
 end;
 $$;
 
@@ -115,12 +131,15 @@ begin
   perform public.publish_financial_report('a2000000-0000-4000-8000-000000000023',date '2026-04-01',date '2026-04-30','{}'::jsonb);
   perform pg_temp.assert_rejected(
     'select public.cancel_financial_transaction(''a2000000-0000-4000-8000-000000000022'',''Motif bilan A2 assez long'')','55000');
+  perform pg_temp.assert_rejected(
+    'select public.delete_financial_transaction(''a2000000-0000-4000-8000-000000000022'',''Motif bilan A2 assez long'',array[''a2000000-0000-4000-8000-000000000022''::uuid])','55000');
   perform public.withdraw_financial_report('a2000000-0000-4000-8000-000000000023','Retrait test A2 suffisamment motivé');
   perform public.cancel_financial_transaction('a2000000-0000-4000-8000-000000000022','Motif après retrait A2 assez long');
 end;
 $$;
 
 -- Each current finance role can invoke every operation RPC; signed totals reconcile.
+set local role authenticated;
 do $$
 declare test_row record; actor_id uuid; reverse_id uuid; replacement_id uuid; result_id uuid;
 begin
@@ -136,10 +155,10 @@ begin
         raise exception 'Cancellation signed total is not zero.';
       end if;
     elsif test_row.action_name='correct' then
-      select reversal_id,replacement_id into reverse_id,replacement_id
+      select result.reversal_id,result.replacement_id into reverse_id,replacement_id
       from public.correct_financial_transaction(test_row.transaction_id,'Motif de correction A2 suffisamment long',
         date '2026-02-02',(select id from public.transaction_categories where name='A2 test income'),
-        'A2 opération corrigée',2,500,2500,'online');
+        'A2 opération corrigée',2,500,2500,'online') as result;
       if not exists(select 1 from public.financial_transactions where id=reverse_id and correction_of=test_row.transaction_id and correction_kind='reversal')
         or not exists(select 1 from public.financial_transactions where id=replacement_id and correction_of=test_row.transaction_id and correction_kind='replacement') then
         raise exception 'Correction pair or parent links are invalid.';
@@ -148,17 +167,53 @@ begin
         raise exception 'Corrected signed total does not equal replacement amount.';
       end if;
     else
-      perform public.delete_financial_transaction(test_row.transaction_id,'Motif de suppression A2 suffisamment long');
+      perform public.delete_financial_transaction(test_row.transaction_id,'Motif de suppression A2 suffisamment long',array[test_row.transaction_id]);
       if exists(select 1 from public.financial_transactions where id=test_row.transaction_id) then raise exception 'Delete RPC left the operation.'; end if;
-      if not exists(select 1 from public.audit_log where target_table='financial_transactions' and target_id=test_row.transaction_id::text and after_value->>'__deleted'='true') then
-        raise exception 'Delete tombstone is missing from audit_log.';
-      end if;
+      -- Audit is checked after RESET ROLE; treasurer has no audit-read grant.
     end if;
   end loop;
 end;
 $$;
 
+reset role;
+
+-- A correction added after the UI preview invalidates that preview; neither the
+-- root nor its descendant is removed until the exact confirmed set is supplied.
+insert into public.financial_transactions(
+  id,occurred_on,direction,category_id,label,amount_fcfa,amount_inr,currency_code,payment_method,is_published,published_at
+) values (
+  'a2000000-0000-4000-8000-000000000031',date '2026-05-10','income',
+  (select id from public.transaction_categories where name='A2 test income'),'A2 preview-race fixture',null,333,'INR','online',true,now()
+);
+do $$
+declare reversal_id uuid; deleted_count integer; v_actor_id uuid;
+begin
+  v_actor_id := (select user_id from a2_test_users where role_name='treasurer');
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',v_actor_id,'role','authenticated','aal','aal2')::text,true);
+  reversal_id := public.cancel_financial_transaction('a2000000-0000-4000-8000-000000000031','Motif test aperçu A2 suffisamment long');
+  perform pg_temp.assert_rejected(
+    'select public.delete_financial_transaction(''a2000000-0000-4000-8000-000000000031'',''Motif suppression aperçu A2 suffisamment long'',array[''a2000000-0000-4000-8000-000000000031''::uuid])',
+    '40001');
+  if not exists(select 1 from public.financial_transactions where id='a2000000-0000-4000-8000-000000000031')
+    or not exists(select 1 from public.financial_transactions where id=reversal_id) then
+    raise exception 'A stale preview deleted part of the correction chain.';
+  end if;
+  deleted_count := public.delete_financial_transaction(
+    'a2000000-0000-4000-8000-000000000031','Motif suppression chaîne A2 suffisamment long',
+    array['a2000000-0000-4000-8000-000000000031'::uuid,reversal_id]);
+  if deleted_count <> 2 or exists(select 1 from public.financial_transactions where id in ('a2000000-0000-4000-8000-000000000031',reversal_id)) then
+    raise exception 'The exact previewed chain was not fully removed.';
+  end if;
+  if not exists(select 1 from public.audit_log where target_table='financial_transactions'
+    and actor_id=v_actor_id and before_value->>'__correction_reason'='Motif suppression chaîne A2 suffisamment long'
+    and after_value->>'__deleted'='true') then
+    raise exception 'The deleted chain reason or author is missing from audit_log.';
+  end if;
+end;
+$$;
+
 -- A member and a simple admin are refused for each correction RPC.
+set local role authenticated;
 do $$
 declare test_row record; actor_id uuid; sql_text text;
 begin
@@ -172,13 +227,15 @@ begin
         when 'cancel' then format('select public.cancel_financial_transaction(%L::uuid,%L)',test_row.transaction_id,'Motif de test refusé suffisamment long')
         when 'correct' then format('select * from public.correct_financial_transaction(%L::uuid,%L,current_date,(select id from public.transaction_categories where name=%L),%L,1,1,1,%L::public.payment_method)',
           test_row.transaction_id,'Motif de test refusé suffisamment long','A2 test income','test','online')
-        else format('select public.delete_financial_transaction(%L::uuid,%L)',test_row.transaction_id,'Motif de test refusé suffisamment long')
+        else format('select public.delete_financial_transaction(%L::uuid,%L,array[%L::uuid])',test_row.transaction_id,'Motif de test refusé suffisamment long',test_row.transaction_id)
       end;
       perform pg_temp.assert_rejected(sql_text,'42501');
     end loop;
   end loop;
 end;
 $$;
+
+reset role;
 
 -- SQL Editor context (no authenticated actor) must also be blocked.
 select set_config('request.jwt.claims','{}',true);
@@ -213,6 +270,14 @@ $$;
 reset role;
 
 -- Verify before/after snapshots, author and reason on corrected rows.
+do $$ begin
+  if exists(select 1 from a2_test_transactions fixture join a2_test_users actor using(role_name)
+    where fixture.action_name='delete' and not exists(select 1 from public.audit_log a
+      where a.target_table='financial_transactions' and a.target_id=fixture.transaction_id::text
+        and a.actor_id=actor.user_id and a.before_value is not null and a.after_value->>'__deleted'='true')) then
+    raise exception 'An authorized role deletion is missing its before snapshot, author or tombstone.';
+  end if;
+end $$;
 do $$
 begin
   if not exists(select 1 from public.audit_log where target_table='financial_transactions'
@@ -229,10 +294,11 @@ do $$
 begin
   if not has_function_privilege('authenticated','public.cancel_financial_transaction(uuid,text)','EXECUTE')
     or not has_function_privilege('authenticated','public.correct_financial_transaction(uuid,text,date,uuid,text,numeric,numeric,bigint,public.payment_method)','EXECUTE')
-    or not has_function_privilege('authenticated','public.delete_financial_transaction(uuid,text)','EXECUTE') then
+    or not has_function_privilege('authenticated','public.delete_financial_transaction(uuid,text,uuid[])','EXECUTE') then
     raise exception 'Authenticated lacks expected execute grants for A2 RPCs.';
   end if;
 end;
 $$;
 
+set constraints all immediate;
 rollback;

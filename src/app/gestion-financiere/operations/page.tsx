@@ -4,7 +4,9 @@ import { ArrowDownRight, ArrowUpRight, Download, Plus, ReceiptText } from "lucid
 import { getSignedInUser } from "@/lib/auth";
 import { financeDirectionLabel, financeMethodLabel, formatFinancialDate, formatInr } from "@/lib/finance";
 import { PaginationLinks } from "@/components/pagination-links";
-import { FinancialTransactionActions, type OperationChainItem, type OperationCategoryOption } from "@/components/financial-transaction-actions";
+import { FinancialTransactionActions, type OperationCategoryOption } from "@/components/financial-transaction-actions";
+
+import { parseOperationChains, type OperationChainItem } from "@/lib/financial-transaction-chain";
 
 type Props = { searchParams: Promise<{ page?: string; type?: string; de?: string; a?: string; statut?: string; erreur?: string; detail?: string }> };
 const FINANCE_ROLES = ["treasurer", "auditor", "super_admin"] as const;
@@ -34,7 +36,13 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
     ids.length ? supabase.from("contribution_payments").select("financial_transaction_id").in("financial_transaction_id", ids) : Promise.resolve({ data: [], error: null }),
     ids.length ? supabase.from("financial_transactions").select("id,correction_of").in("correction_of", ids) : Promise.resolve({ data: [], error: null }),
   ]);
-  const chainData = (chainsResult.data ?? []) as OperationChainItem[];
+  let chainData: OperationChainItem[] = [];
+  try {
+    if (chainsResult.error) throw chainsResult.error;
+    chainData = parseOperationChains(chainsResult.data ?? []);
+  } catch (error) {
+    console.error("financial-transaction-chain: aperçu indisponible", error);
+  }
   const chainById = new Map<string, OperationChainItem[]>();
   for (const item of chainData) chainById.set(item.root_id, [...(chainById.get(item.root_id) ?? []), item]);
   const paymentLinked = new Set((paymentLinksResult.data ?? []).map((item) => item.financial_transaction_id));
@@ -55,6 +63,8 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
     "operation-corrigee": "L’opération a été compensée puis recréée avec les nouvelles valeurs.",
     "operation-supprimee": "La chaîne d’écritures a été supprimée. Les fichiers Storage orphelins restent au nettoyage existant.",
     "operation-motif-invalide": "Le motif est obligatoire et doit contenir au moins 10 caractères.",
+    "operation-apercu-invalide": "L’aperçu est manquant ou invalide. Rechargez la page avant de supprimer.",
+    "operation-apercu-perime": "La chaîne a changé depuis l’aperçu. Rien n’a été supprimé; rechargez la page pour vérifier les écritures actuelles.",
     "operation-bilan-publie": params.detail ?? "Cette opération appartient à la période d’un bilan publié. Retirez ou remplacez ce bilan, puis réessayez.",
     "operation-paiement": "Cette opération est liée à une cotisation. Corrigez ou supprimez le paiement depuis Cotisations.",
     "operation-deja-corrigee": "Cette opération possède déjà une écriture rectificative. Corrigez l’écriture recréée.",

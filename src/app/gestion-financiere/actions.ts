@@ -148,6 +148,7 @@ export async function createFinancialTransactionAction(formData: FormData) {
 
 const transactionCorrectionReason = z.string().trim().min(10).max(1000);
 function operationCorrectionError(error: { code?: string; message?: string } | null) {
+  if (error?.code === "40001" || error?.message?.includes("La chaîne a changé depuis l’aperçu")) return "operation-apercu-perime";
   if (error?.code === "42501") return "operation-acces-refuse";
   if (error?.message?.startsWith("Cette opération provient d’un paiement de cotisation.")) return "operation-paiement";
   if (error?.message?.startsWith("Cette opération appartient à la période du bilan ")) return "operation-bilan-publie";
@@ -209,11 +210,18 @@ export async function correctFinancialTransactionAction(formData: FormData) {
 
 export async function deleteFinancialTransactionAction(formData: FormData) {
   const id = value(formData, "transaction_id");
-  const parsed = z.object({ id: z.string().uuid(), reason: transactionCorrectionReason }).safeParse({ id, reason: value(formData, "reason") });
+  let expectedIds: unknown;
+  try { expectedIds = JSON.parse(value(formData, "expected_transaction_ids")); } catch { expectedIds = null; }
+  const parsed = z.object({
+    id: z.string().uuid(), reason: transactionCorrectionReason,
+    expectedIds: z.array(z.string().uuid()).min(1).max(500).refine((ids) => new Set(ids).size === ids.length),
+  }).safeParse({ id, reason: value(formData, "reason"), expectedIds });
   const path = "/gestion-financiere/operations";
   const { supabase } = await requireFinanceUser(path);
-  if (!parsed.success) redirect(`${path}?erreur=operation-motif-invalide`);
-  const { error } = await supabase.rpc("delete_financial_transaction", { p_transaction_id: parsed.data.id, p_reason: parsed.data.reason });
+  if (!parsed.success || !parsed.data.expectedIds.includes(id)) redirect(`${path}?erreur=operation-apercu-invalide`);
+  const { error } = await supabase.rpc("delete_financial_transaction", {
+    p_transaction_id: parsed.data.id, p_reason: parsed.data.reason, p_expected_transaction_ids: parsed.data.expectedIds,
+  });
   if (error) redirect(operationErrorUrl(path, error));
   revalidateFinancialOperationPaths();
   redirect("/gestion-financiere/operations?statut=operation-supprimee");
