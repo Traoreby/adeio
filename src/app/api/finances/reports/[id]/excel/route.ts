@@ -62,8 +62,8 @@ export async function GET(_request: Request, { params }: RouteProps) {
   if (!roles.includes("member") && !roles.some((role) => ["treasurer", "auditor", "super_admin"].includes(role))) return NextResponse.json({ error: "Accès réservé aux membres." }, { status: 403 });
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return NextResponse.json({ error: "Rapport introuvable." }, { status: 404 });
   const { data: report, error } = await supabase.from("financial_reports")
-    .select("id,title,period_start,period_end,report_data,total_income_inr,total_expense_inr,net_balance_inr,transaction_count,published_at")
-    .eq("id", id).not("published_at", "is", null).maybeSingle();
+    .select("id,title,period_start,period_end,report_data,total_income_inr,total_expense_inr,net_balance_inr,transaction_count,published_at,status")
+    .eq("id", id).in("status", ["published", "replaced"]).maybeSingle();
   if (error || !report) return NextResponse.json({ error: "Rapport introuvable." }, { status: 404 });
   const data = isFinancialReportData(report.report_data) ? report.report_data : legacyData(report);
   const xml = excelXml(report.title, report.period_start, report.period_end, data);

@@ -14,6 +14,7 @@ type Props = {
   initialData: FinancialReportData;
   saveAction: ServerAction;
   publishAction: ServerAction;
+  replacementAction?: ServerAction;
   error?: string;
 };
 
@@ -92,7 +93,7 @@ export function FinancialReportEditor(props: Props) {
     <div className="financial-report-grand-total"><strong>TOTAL GÉNÉRAL — calcul automatique</strong>{renderCell(side, -1, 0, data[side].total, true)}</div>
   </div></section>;
 
-  return <form action={props.saveAction} className="financial-report-editor">
+  return <form action={props.replacementAction ?? props.saveAction} className="financial-report-editor">
     <input type="hidden" name="report_id" value={props.reportId} />
     <input type="hidden" name="title" value={props.title} />
     <input type="hidden" name="period_start" value={props.periodStart} />
@@ -100,8 +101,11 @@ export function FinancialReportEditor(props: Props) {
     <input type="hidden" name="report_data" value={JSON.stringify(data)} />
     {props.error && <p role="alert" className="form-error finance-alert">{props.error}</p>}
     <p className="financial-report-manual-note">Saisissez les montants de chaque ligne en INR. Les sous-totaux, totaux et pourcentages de chaque partie sont calculés automatiquement; les quantités et prix unitaires restent indicatifs. Les valeurs négatives sont refusées. ADEIO ne récupère aucune opération financière depuis les autres modules.</p>
+    {props.replacementAction && <label className="financial-report-reason-field">Motif de correction (10 caractères minimum)<textarea name="reason" required minLength={10} maxLength={1000} /></label>}
     {hasNegativeValues && <p role="alert" className="form-error finance-alert">Les quantités, prix unitaires et montants doivent être positifs ou égaux à zéro. Corrigez les lignes en rouge avant l’enregistrement.</p>}
     <div className="financial-report-dual">{renderSide("emplois", data.emplois.sections)}{renderSide("ressources", data.ressources.sections)}</div>
-    <div className="financial-report-editor-actions"><FinanceSubmitButton pendingLabel="Enregistrement…" secondary disabled={hasNegativeValues}>Enregistrer le brouillon</FinanceSubmitButton><FinanceSubmitButton pendingLabel="Publication…" formAction={props.publishAction} disabled={hasNegativeValues}>Publier le rapport</FinanceSubmitButton></div>
+    {props.replacementAction
+      ? <div className="financial-report-editor-actions"><FinanceSubmitButton pendingLabel="Remplacement…" disabled={hasNegativeValues}>Publier la nouvelle version</FinanceSubmitButton></div>
+      : <div className="financial-report-editor-actions"><FinanceSubmitButton pendingLabel="Enregistrement…" secondary disabled={hasNegativeValues}>Enregistrer le brouillon</FinanceSubmitButton><FinanceSubmitButton pendingLabel="Publication…" formAction={props.publishAction} disabled={hasNegativeValues}>Publier le rapport</FinanceSubmitButton></div>}
   </form>;
 }

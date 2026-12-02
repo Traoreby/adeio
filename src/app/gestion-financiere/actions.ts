@@ -375,7 +375,9 @@ export async function correctContributionPaymentAction(formData: FormData) {
       : error.code === "55000" ? "paiement-bilan-publie"
         : error.code === "23514" ? "paiement-correction-solde"
           : "correction-paiement-impossible";
-    redirect(`${path}&erreur=${key}`);
+    const detail = error.code === "55000" && error.message.startsWith("Ce paiement appartient à la période du bilan ")
+      ? `&detail=${encodeURIComponent(error.message.slice(0, 300))}` : "";
+    redirect(`${path}&erreur=${key}${detail}`);
   }
   if (!data?.length) redirect(`${path}&erreur=correction-paiement-impossible`);
   revalidatePath("/gestion-financiere/cotisations");
@@ -405,7 +407,9 @@ export async function deleteContributionPaymentAction(formData: FormData) {
     const key = error.code === "42501" ? "paiement-correction-acces-refuse"
       : error.code === "55000" ? "paiement-bilan-publie"
         : "suppression-paiement-impossible";
-    redirect(`${path}&erreur=${key}`);
+    const detail = error.code === "55000" && error.message.startsWith("Ce paiement appartient à la période du bilan ")
+      ? `&detail=${encodeURIComponent(error.message.slice(0, 300))}` : "";
+    redirect(`${path}&erreur=${key}${detail}`);
   }
   revalidatePath("/gestion-financiere/cotisations");
   revalidatePath(`/gestion-financiere/cotisations/${parsed.data.memberId}`);
@@ -533,21 +537,18 @@ export async function publishManualFinancialReportAction(formData: FormData) {
   const id = value(formData, "report_id");
   const validId = z.string().uuid().safeParse(id);
   const path = validId.success ? `/gestion-financiere/bilans/${id}` : "/gestion-financiere/bilans";
-  const { supabase, user } = await requireReportTreasurer(path);
+  const { supabase } = await requireReportTreasurer(path);
   const parsed = z.object({ id: z.string().uuid(), start: reportDateSchema, end: reportDateSchema, raw: z.string().max(500_000) }).safeParse({
     id, start: value(formData, "period_start"), end: value(formData, "period_end"), raw: value(formData, "report_data"),
   });
   const data = parsed.success ? parseReportData(parsed.data.raw) : null;
   if (!parsed.success || !data || parsed.data.end < parsed.data.start || !hasReportEntries(data)) redirect(`${path}?erreur=rapport-invalide`);
-  const { error } = await supabase.from("financial_reports").update({
-    title: financialReportTitle(parsed.data.start, parsed.data.end),
-    period_start: parsed.data.start,
-    period_end: parsed.data.end,
-    report_data: data,
-    published_at: new Date().toISOString(),
-    published_by: user.id,
-    updated_at: new Date().toISOString(),
-  }).eq("id", parsed.data.id).is("published_at", null);
+  const { error } = await supabase.rpc("publish_financial_report", {
+    p_report_id: parsed.data.id,
+    p_period_start: parsed.data.start,
+    p_period_end: parsed.data.end,
+    p_report_data: data,
+  });
   if (error) redirect(`${path}?erreur=publication-impossible`);
   revalidatePath(path);
   revalidatePath("/gestion-financiere/bilans");
@@ -555,33 +556,79 @@ export async function publishManualFinancialReportAction(formData: FormData) {
   redirect(`${path}?statut=rapport-publie`);
 }
 
-export async function createFinancialReportVersionAction(formData: FormData) {
-  const sourceId = value(formData, "report_id");
-  const validId = z.string().uuid().safeParse(sourceId);
-  const path = "/gestion-financiere/bilans";
-  const { supabase, user } = await requireReportTreasurer(path);
-  if (!validId.success) redirect(`${path}?erreur=version-impossible`);
-  const { data: source } = await supabase.from("financial_reports").select("id,title,period_start,period_end,summary,report_data,created_by,author_name,version,published_at").eq("id", sourceId).maybeSingle();
-  if (!source?.published_at) redirect(`${path}?erreur=version-impossible`);
-  const { data: child } = await supabase.from("financial_reports").select("id").eq("previous_version_id", source.id).maybeSingle();
-  if (child) redirect(`${path}?erreur=version-existe`);
-  const { data: author } = await supabase.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle();
-  const reportData = parseReportData(JSON.stringify(source.report_data)) ?? createBlankFinancialReportData();
-  const { data: created, error } = await supabase.from("financial_reports").insert({
-    title: source.title,
-    period_start: source.period_start,
-    period_end: source.period_end,
-    report_data: reportData,
-    summary: source.summary,
-    storage_path: null,
-    file_name: null,
-    mime_type: null,
-    created_by: user.id,
-    author_name: author?.display_name?.trim() || "Trésorier ADEIO",
-    version: source.version + 1,
-    previous_version_id: source.id,
-  }).select("id").single();
-  if (error || !created) redirect(`${path}?erreur=version-impossible`);
-  revalidatePath(path);
-  redirect(`${path}/${created.id}?statut=nouvelle-version`);
+const reportReasonSchema = z.string().trim().min(10).max(1000);
+function reportActionError(code: string | undefined) {
+  if (code === "42501") return "acces-refuse";
+  if (code === "55000") return "bilan-etat-incompatible";
+  if (code === "23503" || code === "23505") return "bilan-version-liee";
+  return "action-bilan-impossible";
+}
+function revalidateReportViews(id?: string) {
+  revalidatePath("/gestion-financiere/bilans");
+  revalidatePath("/finances");
+  if (id) {
+    revalidatePath(`/gestion-financiere/bilans/${id}`);
+    revalidatePath(`/finances/rapports/${id}`);
+  }
+}
+
+export async function withdrawFinancialReportAction(formData: FormData) {
+  const id = value(formData, "report_id");
+  const reason = reportReasonSchema.safeParse(value(formData, "reason"));
+  const path = z.string().uuid().safeParse(id).success ? `/gestion-financiere/bilans/${id}` : "/gestion-financiere/bilans";
+  const { supabase } = await requireFinanceUser(path);
+  if (!z.string().uuid().safeParse(id).success || !reason.success) redirect(`${path}?erreur=motif-invalide`);
+  const { error } = await supabase.rpc("withdraw_financial_report", { p_report_id: id, p_reason: reason.data });
+  if (error) redirect(`${path}?erreur=${reportActionError(error.code)}`);
+  revalidateReportViews(id);
+  redirect(`${path}?statut=bilan-retire`);
+}
+
+export async function republishFinancialReportAction(formData: FormData) {
+  const id = value(formData, "report_id");
+  const reason = reportReasonSchema.safeParse(value(formData, "reason"));
+  const path = z.string().uuid().safeParse(id).success ? `/gestion-financiere/bilans/${id}` : "/gestion-financiere/bilans";
+  const { supabase } = await requireFinanceUser(path);
+  if (!z.string().uuid().safeParse(id).success || !reason.success) redirect(`${path}?erreur=motif-invalide`);
+  const { error } = await supabase.rpc("republish_financial_report", { p_report_id: id, p_reason: reason.data });
+  if (error) redirect(`${path}?erreur=${reportActionError(error.code)}`);
+  revalidateReportViews(id);
+  redirect(`${path}?statut=bilan-republie`);
+}
+
+export async function replaceFinancialReportAction(formData: FormData) {
+  const id = value(formData, "report_id");
+  const raw = value(formData, "report_data");
+  const reason = reportReasonSchema.safeParse(value(formData, "reason"));
+  const parsedId = z.string().uuid().safeParse(id);
+  const path = parsedId.success ? `/gestion-financiere/bilans/${id}` : "/gestion-financiere/bilans";
+  const { supabase } = await requireFinanceUser(path);
+  const data = parseReportData(raw);
+  if (!parsedId.success || !reason.success || !data || !hasReportEntries(data)) redirect(`${path}?erreur=rapport-invalide`);
+  const { data: newId, error } = await supabase.rpc("replace_financial_report", {
+    p_report_id: id,
+    p_report_data: data,
+    p_reason: reason.data,
+  });
+  if (error || typeof newId !== "string") redirect(`${path}?erreur=${reportActionError(error?.code)}`);
+  revalidateReportViews(id);
+  revalidateReportViews(newId);
+  redirect(`/gestion-financiere/bilans/${newId}?statut=bilan-remplace`);
+}
+
+export async function deleteFinancialReportAction(formData: FormData) {
+  const id = value(formData, "report_id");
+  const reason = reportReasonSchema.safeParse(value(formData, "reason"));
+  const path = z.string().uuid().safeParse(id).success ? `/gestion-financiere/bilans/${id}` : "/gestion-financiere/bilans";
+  const { supabase } = await requireFinanceUser(path);
+  if (!z.string().uuid().safeParse(id).success || !reason.success) redirect(`${path}?erreur=motif-invalide`);
+  const { data: storagePath, error } = await supabase.rpc("delete_financial_report", { p_report_id: id, p_reason: reason.data });
+  if (error) redirect(`${path}?erreur=${reportActionError(error.code)}`);
+  let orphanedFile = false;
+  if (typeof storagePath === "string" && storagePath) {
+    const { error: storageError } = await supabase.storage.from("financial-reports").remove([storagePath]);
+    orphanedFile = Boolean(storageError);
+  }
+  revalidateReportViews(id);
+  redirect(`/gestion-financiere/bilans?statut=${orphanedFile ? "bilan-supprime-fichier-orphelin" : "bilan-supprime"}`);
 }

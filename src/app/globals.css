@@ -1206,8 +1206,34 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .financial-report-history-copy { flex: 1 1 400px; min-width: 0; }
 .financial-report-history-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .financial-report-history-title h3 { margin: 0; }
-.financial-report-version { color: #39463d; font-size: 13px; }
+.financial-report-version { color: #39463d; font-size: 14px; }
 .financial-report-history-actions, .financial-report-member-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 12px; }
+.financial-report-status-card { margin-bottom: 18px; }
+.financial-report-status-card h2 { margin: 0; }
+.financial-report-status-published { background: #eaf6ef; color: #007a49; }
+.financial-report-status-withdrawn { background: #fff4e5; color: #8a4b00; }
+.financial-report-status-replaced { background: #eef0f7; color: #39415e; }
+.financial-report-status-draft { background: #f4f4ef; color: #6c7162; }
+.financial-report-management-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 16px; }
+.financial-report-action-panel { position: relative; }
+.financial-report-action-panel > summary { list-style: none; cursor: pointer; }
+.financial-report-action-panel > summary::-webkit-details-marker { display: none; }
+.financial-report-action-panel > form { display: grid; min-width: min(360px, calc(100vw - 40px)); gap: 10px; margin-top: 8px; padding: 14px; border: 1px solid #d8e1da; border-radius: 12px; background: #fff; }
+.financial-report-action-panel label, .financial-report-reason-field { display: grid; gap: 7px; color: #26342b; font-size: 14px; font-weight: 700; }
+.financial-report-action-panel textarea, .financial-report-reason-field textarea { width: 100%; min-height: 90px; padding: 10px 12px; border: 1px solid #cbd6ce; border-radius: 9px; color: #202b24; font: inherit; font-size: 15px; }
+.financial-report-action-button { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border: 1px solid #007a49; border-radius: 10px; background: #fff; color: #006b40; font-size: 14px; font-weight: 750; text-align: center; cursor: pointer; }
+.financial-report-action-button:hover:not(:disabled) { background: #edf6ef; }
+.financial-report-action-button:disabled { opacity: .55; cursor: not-allowed; }
+.financial-report-action-button.button-primary { background: #007a49; color: #fff; }
+.financial-report-action-button.button-primary:hover:not(:disabled) { background: #006b40; }
+.financial-report-action-button.button-danger { border-color: #b42318; background: #fff; color: #a11f16; }
+.financial-report-action-button.button-danger:hover:not(:disabled) { background: #fff4f2; }
+.financial-report-reason-field { margin: 0 0 16px; }
+.financial-report-correction-note { color: #007a49 !important; font-size: 14px !important; font-weight: 700; }
+.financial-report-member-history { margin-top: 8px; font-size: 14px; }
+.financial-report-member-history summary { min-height: 42px; display: inline-flex; align-items: center; color: #007a49; font-weight: 700; cursor: pointer; }
+.financial-report-member-history p { margin: 5px 0; }
+.financial-report-member-row { align-items: flex-start; gap: 12px; }
 .financial-report-public-page { max-width: 1440px; }
 .financial-report-public-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 20px; }
 .financial-report-public-actions > div { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -1234,6 +1260,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 }
 @media (max-width: 640px) {
   .financial-report-history-actions { width: 100%; }
+  .financial-report-management-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .financial-report-action-panel > form { min-width: 0; }
+  .financial-report-action-button { width: 100%; }
   .financial-report-public-actions { align-items: flex-start; }
   .financial-report-public-actions > div { width: 100%; }
   .financial-report-view-table { font-size: 12px; }

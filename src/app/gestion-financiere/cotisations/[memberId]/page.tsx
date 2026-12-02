@@ -7,7 +7,7 @@ import { formatFinancialDate, formatInr } from "@/lib/finance";
 import { PaginationLinks } from "@/components/pagination-links";
 import { ContributionPaymentCorrection } from "@/components/contribution-payment-correction";
 
-type Props = { params: Promise<{ memberId: string }>; searchParams: Promise<{ annee?: string; page?: string; statut?: string; erreur?: string }> };
+type Props = { params: Promise<{ memberId: string }>; searchParams: Promise<{ annee?: string; page?: string; statut?: string; erreur?: string; detail?: string }> };
 type Identity = { id: string; member_number: string; first_name: string; last_name: string; sex: string | null; status: string };
 type Summary = { initial_claim_inr: number; total_paid_inr: number; remaining_inr: number; payment_status: "up_to_date" | "partial" | "overdue"; total_count: number };
 type Month = { month_number: number; month_due_inr: number; month_paid_inr: number; month_remaining_inr: number; payment_status: string };
@@ -59,7 +59,7 @@ export default async function ContributionMemberDetailsPage({ params, searchPara
     "correction-paiement-invalide": "Vérifiez les données et saisissez un motif d’au moins 10 caractères.",
     "suppression-paiement-invalide": "Saisissez un motif d’au moins 10 caractères.",
     "paiement-correction-acces-refuse": "Cette action est réservée au Trésorier, au Commissaire aux comptes et au Super Admin avec une session autorisée.",
-    "paiement-bilan-publie": "Un bilan publié couvre cette date. Créez et publiez une nouvelle version du bilan avant de modifier le paiement.",
+    "paiement-bilan-publie": query.detail || "Un bilan publié couvre cette date. Retirez ou remplacez ce bilan, corrigez le paiement, puis republiez-le.",
     "paiement-correction-solde": "Le nouveau montant dépasse le solde disponible des échéances échues ; aucune correction n’a été enregistrée.",
     "correction-paiement-impossible": "La correction n’a pas abouti. Aucune modification partielle n’a été conservée.",
     "suppression-paiement-impossible": "La suppression n’a pas abouti. Aucune modification partielle n’a été conservée.",
