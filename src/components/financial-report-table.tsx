@@ -1,4 +1,4 @@
-import { financialReportRubricLabel, type FinancialReportCell, type FinancialReportData, type FinancialReportSide } from "@/lib/financial-report";
+import { financialReportClosingRows, financialReportRubricLabel, type FinancialReportCell, type FinancialReportData, type FinancialReportSide } from "@/lib/financial-report";
 import { Fragment } from "react";
 
 function cellValue(cell: FinancialReportCell, key: keyof FinancialReportCell) {
@@ -20,7 +20,7 @@ function SideTable({ title, side, sideKey }: { title: string; side: FinancialRep
           </tr>)}
           <tr className="financial-report-subtotal"><th>{section.subtotal.label || `Sous-total ${section.title}`}</th><td>{section.subtotal.quantity || "—"}</td><td>{cellValue(section.subtotal, "unitPrice")}</td><td>{cellValue(section.subtotal, "amount")}</td><td>{cellValue(section.subtotal, "percent")}</td></tr>
         </Fragment>)}
-        <tr className="financial-report-total"><th>{side.total.label || `TOTAL ${title}`}</th><td>{side.total.quantity || "—"}</td><td>{cellValue(side.total, "unitPrice")}</td><td>{cellValue(side.total, "amount")}</td><td>{cellValue(side.total, "percent")}</td></tr>
+        {financialReportClosingRows(side).map((cell, index) => <tr key={index} className="financial-report-total"><th>{cell.label || `TOTAL ${title}`}</th><td>{cell.quantity || "—"}</td><td>{cellValue(cell, "unitPrice")}</td><td>{cellValue(cell, "amount")}</td><td>{cellValue(cell, "percent")}</td></tr>)}
       </tbody>
     </table></div>
   </section>;

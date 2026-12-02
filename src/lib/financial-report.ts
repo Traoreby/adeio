@@ -16,6 +16,8 @@ export type FinancialReportSection = {
 export type FinancialReportSide = {
   sections: FinancialReportSection[];
   total: FinancialReportCell;
+  balance?: FinancialReportCell;
+  grandTotal?: FinancialReportCell;
 };
 
 export type FinancialReportData = {
@@ -99,12 +101,14 @@ function percentageOf(value: bigint, total: bigint): string {
 /** Rebuild all computed report values from manually entered line amounts. */
 export function calculateFinancialReportData(data: FinancialReportData): FinancialReportData {
   const result = structuredClone(data);
+  const totals = { emplois: BigInt(0), ressources: BigInt(0) };
   for (const sideName of ["emplois", "ressources"] as const) {
     const side = result[sideName];
     const sectionTotals = side.sections.map((section) => section.rows.reduce(
       (sum, row) => sum + amountToMinorUnits(row.amount), BigInt(0),
     ));
     const sideTotal = sectionTotals.reduce((sum, amount) => sum + amount, BigInt(0));
+    totals[sideName] = sideTotal;
 
     side.sections.forEach((section, sectionIndex) => {
       section.rows.forEach((row) => {
@@ -127,7 +131,20 @@ export function calculateFinancialReportData(data: FinancialReportData): Financi
       percent: sideTotal === BigInt(0) ? "" : "100",
     };
   }
+  const zero = BigInt(0);
+  const difference = totals.ressources - totals.emplois;
+  const creditor = difference > zero ? difference : zero;
+  const debtor = difference < zero ? -difference : zero;
+  result.emplois.balance = { ...emptyCell("SOLDE CRÉDITEUR"), amount: formatMinorUnits(creditor) };
+  result.ressources.balance = { ...emptyCell("SOLDE DÉBITEUR"), amount: formatMinorUnits(debtor) };
+  result.emplois.grandTotal = { ...emptyCell("TOTAL GÉNÉRAL"), amount: formatMinorUnits(totals.emplois + creditor) };
+  result.ressources.grandTotal = { ...emptyCell("TOTAL GÉNÉRAL"), amount: formatMinorUnits(totals.ressources + debtor) };
   return result;
+}
+
+/** Old published snapshots contain only the initial total. */
+export function financialReportClosingRows(side: FinancialReportSide): FinancialReportCell[] {
+  return [side.total, ...(side.balance && side.grandTotal ? [side.balance, side.grandTotal] : [])];
 }
 
 export function financialReportTitle(start: string, end: string) {
@@ -153,6 +170,8 @@ export function isFinancialReportData(value: unknown): value is FinancialReportD
   for (const sideName of ["emplois", "ressources"] as const) {
     const side = data[sideName];
     if (!side || !Array.isArray(side.sections) || !isReportCell(side.total)) return false;
+    if ((side.balance !== undefined || side.grandTotal !== undefined) &&
+        (!isReportCell(side.balance) || !isReportCell(side.grandTotal))) return false;
     if (!side.sections.every((section) => typeof section.key === "string" && typeof section.title === "string"
       && Array.isArray(section.rows) && section.rows.every(isReportCell) && isReportCell(section.subtotal))) return false;
   }

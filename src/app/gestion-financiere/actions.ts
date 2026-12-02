@@ -553,7 +553,7 @@ const reportCellSchema = z.object({
 const reportDateSchema = z.string().date();
 const numericCellValue = z.string().refine((value) => value === "" || /^\d{1,14}(?:\.\d{1,2})?$/.test(value), "Montant invalide.");
 const validatedCellSchema = reportCellSchema.extend({ quantity: numericCellValue, unitPrice: numericCellValue, amount: numericCellValue, percent: numericCellValue });
-const validatedSideSchema = z.object({ sections: z.array(z.object({ key: z.string(), title: z.string(), rows: z.array(validatedCellSchema).max(100), subtotal: validatedCellSchema }).strict()), total: validatedCellSchema });
+const validatedSideSchema = z.object({ sections: z.array(z.object({ key: z.string(), title: z.string(), rows: z.array(validatedCellSchema).max(100), subtotal: validatedCellSchema }).strict()), total: validatedCellSchema, balance: validatedCellSchema.optional(), grandTotal: validatedCellSchema.optional() });
 const validatedReportDataSchema = z.object({ emplois: validatedSideSchema, ressources: validatedSideSchema }).strict();
 
 async function requireReportTreasurer(path: string) {

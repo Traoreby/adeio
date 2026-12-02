@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSignedInUser } from "@/lib/auth";
-import { financialReportRubricLabel, isFinancialReportData, type FinancialReportCell, type FinancialReportData } from "@/lib/financial-report";
+import { financialReportClosingRows, financialReportRubricLabel, isFinancialReportData, type FinancialReportCell, type FinancialReportData } from "@/lib/financial-report";
 
 type RouteProps = { params: Promise<{ id: string }> };
 
@@ -25,7 +25,7 @@ function sideRows(data: FinancialReportData, side: "emplois" | "ressources") {
     section.rows.forEach((row) => rows.push({ style: "Cell", cells: cellValues(row) }));
     rows.push({ style: "Subtotal", cells: cellValues(section.subtotal, `Sous-total ${section.title}`) });
   });
-  rows.push({ style: "Total", cells: cellValues(data[side].total, `TOTAL ${side.toUpperCase()}`) });
+  for (const cell of financialReportClosingRows(data[side])) rows.push({ style: "Total", cells: cellValues(cell, `TOTAL ${side.toUpperCase()}`) });
   return rows;
 }
 

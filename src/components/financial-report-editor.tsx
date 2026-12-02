@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { FinanceSubmitButton } from "@/components/finance-submit-button";
-import { calculateFinancialReportData, financialReportRubricLabel, type FinancialReportCell, type FinancialReportData, type FinancialReportSection } from "@/lib/financial-report";
+import { calculateFinancialReportData, financialReportClosingRows, financialReportRubricLabel, type FinancialReportCell, type FinancialReportData, type FinancialReportSection } from "@/lib/financial-report";
 
 type ServerAction = (formData: FormData) => void | Promise<void>;
 type Props = {
@@ -90,7 +90,7 @@ export function FinancialReportEditor(props: Props) {
       <div className="financial-report-subtotal-label">Sous-total calculé automatiquement · pourcentage de la partie</div>
       {renderCell(side, sectionIndex, 0, section.subtotal, true)}
     </fieldset>)}
-    <div className="financial-report-grand-total"><strong>TOTAL GÉNÉRAL — calcul automatique</strong>{renderCell(side, -1, 0, data[side].total, true)}</div>
+    <div className="financial-report-grand-total"><strong>Équilibre du bilan — calcul automatique</strong>{financialReportClosingRows(data[side]).map((cell, index) => renderCell(side, -1, index, cell, true))}</div>
   </div></section>;
 
   return <form action={props.replacementAction ?? props.saveAction} className="financial-report-editor">

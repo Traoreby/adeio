@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from "pdf-lib";
 import { getSignedInUser } from "@/lib/auth";
-import { financialReportRubricLabel, isFinancialReportData, type FinancialReportCell, type FinancialReportData } from "@/lib/financial-report";
+import { financialReportClosingRows, financialReportRubricLabel, isFinancialReportData, type FinancialReportCell, type FinancialReportData } from "@/lib/financial-report";
 
 type RouteProps = { params: Promise<{ id: string }> };
 const pageWidth = 841.89;
@@ -24,7 +24,7 @@ function tableRows(data: FinancialReportData, side: "emplois" | "ressources") {
     section.rows.forEach((row) => rows.push({ kind: "entry", cells: cellStrings(row) }));
     rows.push({ kind: "subtotal", cells: cellStrings(section.subtotal, `Sous-total ${section.title}`) });
   });
-  rows.push({ kind: "total", cells: cellStrings(table.total, `TOTAL ${side.toUpperCase()}`) });
+  for (const cell of financialReportClosingRows(table)) rows.push({ kind: "total", cells: cellStrings(cell, `TOTAL ${side.toUpperCase()}`) });
   return rows;
 }
 
