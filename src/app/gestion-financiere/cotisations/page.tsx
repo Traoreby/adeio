@@ -60,6 +60,7 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
     "plan-suppression-bloquee": "Le plan ne peut pas être supprimé car il est lié à des échéances, paiements, allocations ou à un historique tarifaire.",
     "tarif-invalide": "La demande de modification tarifaire n’a pas abouti. Vérifiez le mois, le montant et le motif.",
     "generation-impossible": "Les échéances mensuelles n’ont pas pu être générées.",
+    "generation-conflit-plan": "Une échéance INR existe déjà pour un membre à la même date de début dans un autre plan. Vérifiez les plans concernés. Aucune échéance de cette génération n’a été enregistrée.",
     "paiement-invalide": "Vérifiez le membre, la date, le montant reçu et la répartition des mois.",
     "repartition-invalide": "La répartition doit égaler le montant reçu et respecter le solde restant de chaque mois.",
     "recouvrement-archive-invalide": "Pour un membre archivé, choisissez uniquement des échéances INR existantes, échues et encore dues ; répartissez exactement le montant reçu sans dépasser leur solde.",

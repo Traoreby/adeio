@@ -28,7 +28,6 @@ type Props = {
   hasChildren: boolean;
   linkedToContributionPayment: boolean;
   categories: OperationCategoryOption[];
-  chain: OperationChainItem[];
 };
 
 const methodOptions = [
@@ -38,6 +37,10 @@ const methodOptions = [
 export function FinancialTransactionActions(props: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [action, setAction] = useState<"cancel" | "correct" | "delete" | null>(null);
+  const [chain, setChain] = useState<OperationChainItem[]>([]);
+  const [chainError, setChainError] = useState(false);
+  const request = useRef(0);
+  const chainReady = chain.length <= 500 && chain.some(entry => entry.id === props.transactionId);
   const [reason, setReason] = useState("");
   const [date, setDate] = useState(props.date);
   const [categoryId, setCategoryId] = useState(props.categoryId ?? "");
@@ -51,7 +54,19 @@ export function FinancialTransactionActions(props: Props) {
   const canDeleteChain = !props.linkedToContributionPayment && !props.correctionOf;
 
   function open(actionName: "cancel" | "correct" | "delete") {
+    const currentRequest = ++request.current;
     setAction(actionName);
+    setChain([]);
+    setChainError(false);
+    if (actionName === "delete") {
+      void fetch(`/api/finances/operation-chain/${props.transactionId}`)
+        .then(async response => {
+          if (!response.ok) throw new Error("Aperçu indisponible");
+          return await response.json() as OperationChainItem[];
+        })
+        .then(entries => { if (request.current === currentRequest) setChain(entries); })
+        .catch(() => { if (request.current === currentRequest) setChainError(true); });
+    }
     setReason("");
     setDate(props.date);
     setCategoryId(props.categoryId ?? "");
@@ -64,7 +79,7 @@ export function FinancialTransactionActions(props: Props) {
   }
 
   function confirmSubmit(event: FormEvent<HTMLFormElement>) {
-    if (!window.confirm("Cette action sera enregistrée dans le journal d’audit avec son motif. Confirmer ?")) event.preventDefault();
+    if ((action === "delete" && !chainReady) || !window.confirm("Cette action sera enregistrée dans le journal d’audit avec son motif. Confirmer ?")) event.preventDefault();
   }
 
   const serverAction = action === "cancel" ? cancelFinancialTransactionAction
@@ -76,9 +91,7 @@ export function FinancialTransactionActions(props: Props) {
       <button type="button" className="button-secondary financial-transaction-action-button" onClick={() => open("correct")}><Pencil size={15} /> Corriger</button>
       <button type="button" className="button-secondary financial-transaction-action-button" onClick={() => open("cancel")}><Ban size={15} /> Annuler</button>
     </>}
-    {canDeleteChain && <button type="button" className="button-danger financial-transaction-action-button" onClick={() => open("delete")} disabled={!props.chain.some((entry) => entry.id === props.transactionId) || props.chain.length > 500}><Trash2 size={15} /> Supprimer</button>}
-    {canDeleteChain && !props.chain.some((entry) => entry.id === props.transactionId) && <small className="financial-transaction-action-note">L’aperçu de la chaîne n’a pas pu être chargé. Rechargez la page avant de supprimer.</small>}
-    {canDeleteChain && props.chain.length > 500 && <small className="financial-transaction-action-note">La chaîne dépasse la limite d’aperçu. Aucune suppression n’est proposée.</small>}
+    {canDeleteChain && <button type="button" className="button-danger financial-transaction-action-button" onClick={() => open("delete")}><Trash2 size={15} /> Supprimer</button>}
     {props.linkedToContributionPayment && <small className="financial-transaction-action-note">Paiement de cotisation : corrigez-le depuis Cotisations.</small>}
     {!props.linkedToContributionPayment && props.correctionOf && props.correctionKind === "reversal" && <small className="financial-transaction-action-note">Écriture rectificative : elle ne peut pas être traitée isolément.</small>}
     {!props.linkedToContributionPayment && props.hasChildren && <small className="financial-transaction-action-note">Une écriture liée existe. Corrigez la dernière opération recréée.</small>}
@@ -93,13 +106,14 @@ export function FinancialTransactionActions(props: Props) {
         {action === "delete" && "L’opération et toutes ses écritures liées seront supprimées en base. Les justificatifs Storage deviendront orphelins et seront traités par le nettoyage existant."}
       </p>
       {action === "delete" && <div className="financial-transaction-chain-preview"><strong>Aperçu des écritures liées qui seront supprimées</strong>
-        <ul>{props.chain.map((entry) => <li key={`${entry.root_id ?? "chain"}-${entry.id}`} style={{ marginInlineStart: `${Math.min(entry.depth, 5) * 14}px` }}>
+        {!chainReady && <p role="status">{chainError || chain.length ? "Aperçu indisponible. Fermez puis réessayez." : "Chargement des écritures…"}</p>}
+        <ul>{chain.map((entry) => <li key={`${entry.root_id ?? "chain"}-${entry.id}`} style={{ marginInlineStart: `${Math.min(entry.depth, 5) * 14}px` }}>
           {entry.occurred_on} · {entry.direction === "income" ? "Recette" : "Dépense"} · {entry.label} · ₹{Number(entry.amount_inr ?? 0).toLocaleString("en-IN")}
         </li>)}</ul>
       </div>}
       <form action={serverAction} onSubmit={confirmSubmit} className="financial-transaction-dialog-form">
         <input type="hidden" name="transaction_id" value={props.transactionId} />
-        {action === "delete" && <input type="hidden" name="expected_transaction_ids" value={JSON.stringify(props.chain.map((entry) => entry.id))} />}
+        {action === "delete" && <input type="hidden" name="expected_transaction_ids" value={JSON.stringify(chain.map((entry) => entry.id))} />}
         {action === "correct" && <>
           <label>Date<input name="occurred_on" type="date" required value={date} onChange={(event) => setDate(event.target.value)} /></label>
           <label>Catégorie<select name="category_id" required value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
@@ -115,7 +129,7 @@ export function FinancialTransactionActions(props: Props) {
         <label>Motif (10 caractères minimum)<textarea name="reason" required minLength={10} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
         <div className="financial-transaction-dialog-actions">
           <button type="button" className="button-secondary financial-transaction-action-button" onClick={() => dialogRef.current?.close()}>Retour</button>
-          <button type="submit" className={action === "delete" ? "button-danger financial-transaction-action-button" : "button-primary financial-transaction-action-button"} disabled={reason.trim().length < 10}>
+          <button type="submit" className={action === "delete" ? "button-danger financial-transaction-action-button" : "button-primary financial-transaction-action-button"} disabled={reason.trim().length < 10 || (action === "delete" && !chainReady)}>
             {action === "cancel" ? "Créer l’écriture opposée" : action === "correct" ? "Publier l’opération corrigée" : "Supprimer toute la chaîne"}
           </button>
         </div>

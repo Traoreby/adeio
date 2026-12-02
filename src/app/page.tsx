@@ -45,7 +45,7 @@ export default async function HomePage() {
             <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
             <div className="hero-logo-card">
                 <div className="hero-logo-surface">
-                  <Image src="/adeio-logo.jpeg" alt="Emblème d’ADEIO, Association des Étudiants Ivoiriens de l’Odisha" width={480} height={480} priority unoptimized className="hero-logo" />
+                  <Image src="/adeio-logo.jpeg" alt="Emblème d’ADEIO, Association des Étudiants Ivoiriens de l’Odisha" width={480} height={480} sizes="(max-width: 760px) 65vw, 480px" priority className="hero-logo" />
                 </div>
             </div>
             <div className="hero-visual-meta">

@@ -350,7 +350,12 @@ export async function generateContributionDuesAction(formData: FormData) {
     p_first_period_start: parsed.data.firstPeriodStart,
     p_confirm_warnings: parsed.data.confirmWarnings === "on",
   });
-  if (error) redirect(`${path}?erreur=generation-impossible`);
+  if (error) {
+    console.error("generate_contribution_dues_inr", { code: error.code, message: error.message });
+    const otherPlanConflict = error.code === "23505" &&
+      error.message.includes('"contribution_dues_inr_member_month_idx"');
+    redirect(`${path}?annee=${parsed.data.year}&erreur=${otherPlanConflict ? "generation-conflit-plan" : "generation-impossible"}`);
+  }
   revalidatePath(path);
   revalidatePath("/espace-membre/cotisations");
   redirect(`${path}?annee=${parsed.data.year}&statut=${encodeURIComponent(`${data ?? 0}-mois-de-cotisation-genere(s)`)}`);

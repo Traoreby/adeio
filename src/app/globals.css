@@ -1454,3 +1454,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .member-deletion-form input:not([type="checkbox"]), .member-deletion-form select, .member-deletion-form textarea { width: 100%; min-width: 0; min-height: 48px; font-size: 16px; }
 .member-deletion-form button { min-height: 48px; font-size: 16px; white-space: normal; }
 .member-deletion-form p, .member-deletion-form li { font-size: 14px; }
+
+@media (max-width: 760px) {
+  .finance-operations-table th:last-child { min-width: 168px; }
+  .financial-transaction-action-wrap { min-width: 152px; }
+  .financial-transaction-action-button { min-height: 44px; }
+}

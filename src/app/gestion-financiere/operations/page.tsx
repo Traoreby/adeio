@@ -32,7 +32,7 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
   const pageRows = (rows ?? []).slice(0, pageSize);
   const ids = pageRows.map((row) => row.id);
   const [chainsResult, paymentLinksResult, childrenResult] = await Promise.all([
-    ids.length ? supabase.rpc("get_financial_transaction_correction_chains", { p_transaction_ids: ids }) : Promise.resolve({ data: [], error: null }),
+    pageRows.some(row => row.corrected_at) ? supabase.rpc("get_financial_transaction_correction_chains", { p_transaction_ids: pageRows.filter(row => row.corrected_at).map(row => row.id) }) : Promise.resolve({ data: [], error: null }),
     ids.length ? supabase.from("contribution_payments").select("financial_transaction_id").in("financial_transaction_id", ids) : Promise.resolve({ data: [], error: null }),
     ids.length ? supabase.from("financial_transactions").select("id,correction_of").in("correction_of", ids) : Promise.resolve({ data: [], error: null }),
   ]);
@@ -43,8 +43,6 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
   } catch (error) {
     console.error("financial-transaction-chain: aperçu indisponible", error);
   }
-  const chainById = new Map<string, OperationChainItem[]>();
-  for (const item of chainData) chainById.set(item.root_id, [...(chainById.get(item.root_id) ?? []), item]);
   const paymentLinked = new Set((paymentLinksResult.data ?? []).map((item) => item.financial_transaction_id));
   const hasChildren = new Set((childrenResult.data ?? []).map((item) => item.correction_of));
   const correctionById = new Map(chainData.map((item) => [item.id, item]));
@@ -52,11 +50,6 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
     const attachment = row.financial_attachments?.[0];
     return attachment ? [[row.id, attachment] as const] : [];
   }));
-  const attachmentPaths = [...attachmentByTransaction.values()].map((attachment) => attachment.storage_path);
-  const { data: signedAttachments } = attachmentPaths.length
-    ? await supabase.storage.from("financial-attachments").createSignedUrls(attachmentPaths, 600)
-    : { data: [] };
-  const signedUrlByPath = new Map((signedAttachments ?? []).map((attachment) => [attachment.path, attachment.signedUrl]));
   const alertText: Record<string, string> = {
     "operation-annulee": "L’écriture opposée a été créée et la trace est enregistrée.",
     "operation-publiee": "Opération publiée.",
@@ -83,7 +76,6 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
       <form className="admin-filter-form finance-filter-form"><label>Nature<select name="type" defaultValue={type}><option value="">Toutes</option><option value="income">Recettes</option><option value="expense">Dépenses</option></select></label><label>Du<input type="date" name="de" defaultValue={from} /></label><label>Au<input type="date" name="a" defaultValue={to} /></label><button className="admin-submit" type="submit">Filtrer</button><Link href="/gestion-financiere/operations" className="text-link">Effacer</Link></form>
       <div className="member-table-scroll"><table className="member-table finance-operations-table"><thead><tr><th>Date</th><th>Nature</th><th>Libellé</th><th>Catégorie</th><th>Moyen</th><th>Écriture liée</th><th>Justificatif</th><th>Montant</th><th>Actions</th></tr></thead><tbody>{pageRows.map((item) => {
         const attachment = attachmentByTransaction.get(item.id);
-        const chain = chainById.get(item.id) ?? [];
         const amount = Number(item.amount_inr ?? 0);
         const category = item.transaction_categories?.[0]?.name;
         return <tr key={item.id} className={item.correction_of ? "finance-correction-child" : undefined}>
@@ -95,14 +87,14 @@ export default async function FinanceOperationsPage({ searchParams }: Props) {
             {item.correction_kind === "replacement" && <span className="financial-correction-badge">Remplacement</span>}
           </td>
           <td><strong>{item.label}</strong>{item.corrected_at && <small className="financial-corrected-by">Corrigé le {formatFinancialDate(item.corrected_at)} par {correctionById.get(item.id)?.corrected_by_name ?? "utilisateur autorisé"} · {item.correction_reason}</small>}</td>
-          <td>{category ?? "—"}</td><td>{financeMethodLabel(item.payment_method)}</td><td>{item.correction_of ? <code>{item.correction_of.slice(0, 8)}</code> : hasChildren.has(item.id) ? <span>Chaîne ({chain.length || 1})</span> : "—"}</td>
-          <td>{attachment && signedUrlByPath.get(attachment.storage_path) ? <a href={signedUrlByPath.get(attachment.storage_path)!} target="_blank" rel="noreferrer" className="text-link">Ouvrir</a> : "—"}</td>
+          <td>{category ?? "—"}</td><td>{financeMethodLabel(item.payment_method)}</td><td>{item.correction_of ? <code>{item.correction_of.slice(0, 8)}</code> : hasChildren.has(item.id) ? <span>Chaîne liée</span> : "—"}</td>
+          <td>{attachment ? <a href={`/api/finances/attachment/${item.id}`} target="_blank" rel="noreferrer" className="text-link">Ouvrir</a> : "—"}</td>
           <td className="finance-amount">{formatInr(item.amount_inr)}</td>
           <td><FinancialTransactionActions transactionId={item.id} date={item.occurred_on} direction={item.direction} label={item.label}
             amount={amount} currency="INR" paymentMethod={item.payment_method} categoryId={item.category_id} quantity={item.quantity}
             unitPrice={item.unit_price} correctionOf={item.correction_of} correctionKind={item.correction_kind} correctionAction={item.correction_action}
             hasChildren={hasChildren.has(item.id)} linkedToContributionPayment={paymentLinked.has(item.id)}
-            categories={(categories ?? []) as OperationCategoryOption[]} chain={chain} /></td>
+            categories={(categories ?? []) as OperationCategoryOption[]} /></td>
         </tr>;
       })}</tbody></table></div>
       {!pageRows.length && <div className="admin-empty">Aucune opération ne correspond à ces filtres.</div>}
