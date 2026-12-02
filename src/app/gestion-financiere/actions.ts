@@ -370,8 +370,12 @@ export async function previewContributionDuesAction(planId: string, firstPeriodS
     p_plan_id: parsed.data.planId,
     p_first_period_start: parsed.data.firstPeriodStart,
   });
-  if (error) return { preview: null, error: "Impossible de calculer cet aperçu. Vérifiez que le plan est lié à un mandat en cours." };
-  return { preview: data?.[0] ?? null, error: null };
+  if (error) {
+    console.error("preview_contribution_dues_for_plan", { code: error.code, message: error.message });
+    const expected = ["42501", "P0002", "23514", "22023"].includes(error.code);
+    return { preview: null, error: expected ? error.message : `Impossible de calculer cet aperçu (code ${error.code || "indisponible"}).` };
+  }
+  return { preview: data?.[0] ?? null, error: data?.[0] ? null : "La base n’a renvoyé aucun aperçu pour ce plan." };
 }
 
 export async function recordContributionPaymentAction(formData: FormData) {

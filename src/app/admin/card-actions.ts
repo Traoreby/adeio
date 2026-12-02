@@ -46,6 +46,7 @@ export async function reviewMemberCardAction(formData: FormData) {
     p_comment: null,
   });
   if (error) {
+    console.error("review_member_card", { code: error.code, message: error.message });
     const errorKey = error.code === "42501"
       ? "acces-refuse"
       : error.code === "23514"

@@ -24,9 +24,10 @@ type Props = {
   initialFirstPeriod: string;
   periods: PeriodOption[];
   initialPreview: Preview | null;
+  historicalFirstPeriod: string | null;
 };
 
-export function ContributionGenerationPanel({ planId, financialYear, initialFirstPeriod, periods, initialPreview }: Props) {
+export function ContributionGenerationPanel({ planId, financialYear, initialFirstPeriod, periods, initialPreview, historicalFirstPeriod }: Props) {
   const [firstPeriod, setFirstPeriod] = useState(initialFirstPeriod);
   const [preview, setPreview] = useState(initialPreview);
   const [previewError, setPreviewError] = useState("");
@@ -52,9 +53,12 @@ export function ContributionGenerationPanel({ planId, financialYear, initialFirs
   }
 
   return <section className="contribution-generation-panel">
-    <label>Première échéance à suivre<select value={firstPeriod} onChange={(event) => void refreshPreview(event.target.value)}>
+    {historicalFirstPeriod ? <p><strong>Première période historique (verrouillée) :</strong>{" "}
+      {new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${historicalFirstPeriod}T00:00:00Z`))}.
+      {" "}La génération complète les échéances manquantes sur le mandat sans déplacer cette date.
+    </p> : <label>Première échéance à suivre<select value={firstPeriod} onChange={(event) => void refreshPreview(event.target.value)}>
       {periods.map((period) => <option key={period.value} value={period.value}>{period.label}</option>)}
-    </select></label>
+    </select></label>}
 
     <div className="contribution-generation-summary" aria-live="polite">
       <h4>Récapitulatif avant génération</h4>
