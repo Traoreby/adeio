@@ -505,6 +505,34 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .member-table td strong { color: #17211a; }
 .finance-operations-table { min-width: 1180px; }
 .finance-operations-table th:nth-child(2) { width: 145px; }
+.finance-operations-table th:last-child { min-width: 270px; }
+.finance-correction-child td { background: #fbfdfb; }
+.financial-correction-badge { display: inline-flex; margin: 5px 4px 0 0; padding: 3px 8px; border-radius: 999px; background: #edf6ef; color: #08784b; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.financial-corrected-by { display: block; max-width: 340px; margin-top: 6px; color: #52635a; font-size: 14px; line-height: 1.45; white-space: normal; }
+.financial-transaction-action-wrap { display: flex; flex-wrap: wrap; gap: 6px; min-width: 240px; }
+.financial-transaction-action-button { min-height: 48px; padding: 10px 12px; font-size: 14px; line-height: 1.25; }
+.financial-transaction-action-note { display: block; width: 100%; color: #52635a; font-size: 14px; line-height: 1.4; }
+.financial-transaction-dialog { width: min(680px, calc(100vw - 24px)); max-height: min(90vh, 900px); padding: 24px; border: 1px solid #dce6df; border-radius: 18px; color: #1b2b22; box-shadow: 0 24px 80px #10251b40; }
+.financial-transaction-dialog::backdrop { background: #10251b80; }
+.financial-transaction-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.financial-transaction-dialog-heading h2 { margin: 0; font-size: 22px; }
+.financial-transaction-close { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid #dce6df; border-radius: 12px; background: white; cursor: pointer; }
+.financial-transaction-dialog-consequence { padding: 14px; border-left: 4px solid #e97800; background: #fff7eb; font-size: 14px; line-height: 1.5; }
+.financial-transaction-dialog-form { display: grid; gap: 14px; }
+.financial-transaction-dialog-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 700; }
+.financial-transaction-dialog-form input, .financial-transaction-dialog-form select, .financial-transaction-dialog-form textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #cbd8cf; border-radius: 10px; font: inherit; }
+.financial-transaction-dialog-form textarea { min-height: 92px; resize: vertical; }
+.financial-transaction-dialog-form small { color: #52635a; font-size: 14px; line-height: 1.4; }
+.financial-transaction-dialog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.financial-transaction-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding-top: 8px; }
+.financial-transaction-chain-preview { max-height: 220px; overflow: auto; margin-bottom: 16px; padding: 12px; border: 1px solid #dce6df; border-radius: 12px; font-size: 14px; }
+.financial-transaction-chain-preview ul { display: grid; gap: 8px; padding-left: 18px; }
+@media (max-width: 640px) {
+  .financial-transaction-dialog { padding: 18px; }
+  .financial-transaction-dialog-grid { grid-template-columns: 1fr; }
+  .financial-transaction-dialog-actions { display: grid; grid-template-columns: 1fr; }
+  .financial-transaction-dialog-actions button { width: 100%; }
+}
 .finance-operation-cell { min-width: 145px; vertical-align: middle; }
 .finance-operation-nature { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 6px 10px; line-height: 1.2; vertical-align: middle; white-space: nowrap; }
 .finance-operation-nature svg { flex: 0 0 auto; }

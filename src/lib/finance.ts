@@ -7,7 +7,7 @@ export function financeDirectionLabel(value: string) {
 }
 
 export function financeMethodLabel(value: string) {
-  return value === "cash" ? financeMethodLabels.cash : value === "mobile_money" ? financeMethodLabels.mobile_money : value === "bank_transfer" ? financeMethodLabels.bank_transfer : financeMethodLabels.other;
+  return value === "cash" ? financeMethodLabels.cash : value === "online" ? financeMethodLabels.online : value === "mobile_money" ? financeMethodLabels.mobile_money : value === "bank_transfer" ? financeMethodLabels.bank_transfer : financeMethodLabels.other;
 }
 
 export function contributionPeriodicityLabel(value: string) {

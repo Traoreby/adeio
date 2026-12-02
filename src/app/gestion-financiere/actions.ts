@@ -37,6 +37,12 @@ function toAmount(raw: string) {
   return /^\d{1,13}$/.test(normalized) ? Number(normalized) : Number.NaN;
 }
 
+function toOptionalDecimal(raw: string) {
+  const normalized = raw.replace(/[\s,\u00a0]/g, "");
+  if (!normalized) return null;
+  return /^\d{1,12}(?:\.\d{1,2})?$/.test(normalized) ? Number(normalized) : Number.NaN;
+}
+
 async function allowedUpload(file: FormDataEntryValue | null, types: string[]) {
   if (!(file instanceof File) || file.size === 0) return null;
   const extension = file.type === "application/pdf" ? "pdf" : file.type === "image/jpeg" ? "jpg" : file.type === "image/webp" ? "webp" : "";
@@ -59,27 +65,24 @@ export async function createFinancialTransactionAction(formData: FormData) {
     direction: z.enum(["income", "expense"]),
     categoryId: z.string().uuid(),
     label: z.string().trim().min(3).max(180),
+    quantity: z.number().positive().max(999999999999.99).nullable(),
+    unitPrice: z.number().nonnegative().max(999999999999.99).nullable(),
     amount: z.number().int().positive().max(1_000_000_000_000),
     method: z.enum(methods),
-    correctionOf: z.string().uuid().optional(),
   }).safeParse({
     occurredOn: value(formData, "occurred_on"),
     direction: value(formData, "direction"),
     categoryId: value(formData, "category_id"),
     label: value(formData, "label"),
+    quantity: toOptionalDecimal(value(formData, "quantity")),
+    unitPrice: toOptionalDecimal(value(formData, "unit_price")),
     amount: toAmount(value(formData, "amount_inr")),
     method: value(formData, "payment_method"),
-    correctionOf: value(formData, "correction_of") || undefined,
   });
   if (!parsed.success) redirect(`${path}?erreur=formulaire-invalide`);
 
   const { data: category } = await supabase.from("transaction_categories").select("id,direction,is_active").eq("id", parsed.data.categoryId).maybeSingle();
   if (!category?.is_active || category.direction !== parsed.data.direction) redirect(`${path}?erreur=categorie-invalide`);
-  if (parsed.data.correctionOf) {
-    const { data: original } = await supabase.from("financial_transactions").select("id,direction,is_published,currency_code").eq("id", parsed.data.correctionOf).maybeSingle();
-    if (!original?.is_published || original.currency_code !== "INR" || original.direction === parsed.data.direction) redirect(`${path}?erreur=correction-invalide`);
-  }
-
   const rawAttachment = formData.get("attachment");
   const attachment = await allowedUpload(rawAttachment, ["application/pdf", "image/jpeg", "image/webp"]);
   if (rawAttachment instanceof File && rawAttachment.size > 0 && !attachment) redirect(`${path}?erreur=justificatif-invalide`);
@@ -93,10 +96,11 @@ export async function createFinancialTransactionAction(formData: FormData) {
     direction: parsed.data.direction,
     category_id: parsed.data.categoryId,
     label: parsed.data.label,
+    quantity: parsed.data.quantity,
+    unit_price: parsed.data.unitPrice,
     amount_inr: parsed.data.amount,
     currency_code: "INR",
     payment_method: parsed.data.method,
-    correction_of: parsed.data.correctionOf ?? null,
     created_by: user.id,
   }).select("id").single();
   if (insertError || !transaction) redirect(`${path}?erreur=enregistrement-impossible`);
@@ -140,6 +144,79 @@ export async function createFinancialTransactionAction(formData: FormData) {
   revalidatePath("/gestion-financiere/operations");
   revalidatePath("/finances");
   redirect("/gestion-financiere/operations?statut=operation-publiee");
+}
+
+const transactionCorrectionReason = z.string().trim().min(10).max(1000);
+function operationCorrectionError(error: { code?: string; message?: string } | null) {
+  if (error?.code === "42501") return "operation-acces-refuse";
+  if (error?.message?.startsWith("Cette opération provient d’un paiement de cotisation.")) return "operation-paiement";
+  if (error?.message?.startsWith("Cette opération appartient à la période du bilan ")) return "operation-bilan-publie";
+  if (error?.message?.includes("possède déjà une écriture rectificative")) return "operation-deja-corrigee";
+  if (error?.message?.includes("ne se supprime pas seule")) return "operation-chaine-liee";
+  if (error?.code === "55000") return "operation-etat-incompatible";
+  if (error?.code === "22023" || error?.code === "23514") return "operation-valeurs-invalides";
+  return "operation-correction-impossible";
+}
+
+function operationErrorUrl(path: string, error: { code?: string; message?: string } | null) {
+  const key = operationCorrectionError(error);
+  const detail = key === "operation-bilan-publie" ? `&detail=${encodeURIComponent(error?.message?.slice(0, 300) ?? "")}` : "";
+  return `${path}?erreur=${key}${detail}`;
+}
+
+function revalidateFinancialOperationPaths() {
+  revalidatePath("/gestion-financiere");
+  revalidatePath("/gestion-financiere/operations");
+  revalidatePath("/finances");
+}
+
+export async function cancelFinancialTransactionAction(formData: FormData) {
+  const id = value(formData, "transaction_id");
+  const parsed = z.object({ id: z.string().uuid(), reason: transactionCorrectionReason }).safeParse({ id, reason: value(formData, "reason") });
+  const path = "/gestion-financiere/operations";
+  const { supabase } = await requireFinanceUser(path);
+  if (!parsed.success) redirect(`${path}?erreur=operation-motif-invalide`);
+  const { error } = await supabase.rpc("cancel_financial_transaction", { p_transaction_id: parsed.data.id, p_reason: parsed.data.reason });
+  if (error) redirect(operationErrorUrl(path, error));
+  revalidateFinancialOperationPaths();
+  redirect("/gestion-financiere/operations?statut=operation-annulee");
+}
+
+export async function correctFinancialTransactionAction(formData: FormData) {
+  const id = value(formData, "transaction_id");
+  const parsed = z.object({
+    id: z.string().uuid(), reason: transactionCorrectionReason, occurredOn: z.string().date(), categoryId: z.string().uuid(),
+    label: z.string().trim().min(3).max(180), quantity: z.number().positive().max(999999999999.99).nullable(),
+    unitPrice: z.number().nonnegative().max(999999999999.99).nullable(), amount: z.number().int().positive().max(1_000_000_000_000),
+    method: z.enum(methods),
+  }).safeParse({
+    id, reason: value(formData, "reason"), occurredOn: value(formData, "occurred_on"), categoryId: value(formData, "category_id"),
+    label: value(formData, "label"), quantity: toOptionalDecimal(value(formData, "quantity")),
+    unitPrice: toOptionalDecimal(value(formData, "unit_price")), amount: toAmount(value(formData, "amount")), method: value(formData, "payment_method"),
+  });
+  const path = "/gestion-financiere/operations";
+  const { supabase } = await requireFinanceUser(path);
+  if (!parsed.success) redirect(`${path}?erreur=operation-valeurs-invalides`);
+  const { error } = await supabase.rpc("correct_financial_transaction", {
+    p_transaction_id: parsed.data.id, p_reason: parsed.data.reason, p_occurred_on: parsed.data.occurredOn,
+    p_category_id: parsed.data.categoryId, p_label: parsed.data.label, p_quantity: parsed.data.quantity,
+    p_unit_price: parsed.data.unitPrice, p_amount: parsed.data.amount, p_payment_method: parsed.data.method,
+  });
+  if (error) redirect(operationErrorUrl(path, error));
+  revalidateFinancialOperationPaths();
+  redirect("/gestion-financiere/operations?statut=operation-corrigee");
+}
+
+export async function deleteFinancialTransactionAction(formData: FormData) {
+  const id = value(formData, "transaction_id");
+  const parsed = z.object({ id: z.string().uuid(), reason: transactionCorrectionReason }).safeParse({ id, reason: value(formData, "reason") });
+  const path = "/gestion-financiere/operations";
+  const { supabase } = await requireFinanceUser(path);
+  if (!parsed.success) redirect(`${path}?erreur=operation-motif-invalide`);
+  const { error } = await supabase.rpc("delete_financial_transaction", { p_transaction_id: parsed.data.id, p_reason: parsed.data.reason });
+  if (error) redirect(operationErrorUrl(path, error));
+  revalidateFinancialOperationPaths();
+  redirect("/gestion-financiere/operations?statut=operation-supprimee");
 }
 
 export async function createContributionPlanAction(formData: FormData) {

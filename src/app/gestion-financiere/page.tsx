@@ -31,6 +31,6 @@ export default async function FinanceDashboardPage({ searchParams }: Props) {
       {!recent?.length && <div className="admin-empty">Aucune opération publiée pour le moment.</div>}
     </div>}
     <div className="finance-quick-links"><Link href="/gestion-financiere/cotisations"><Banknote size={17} /> Gérer les cotisations et arriérés <ArrowRight size={15} /></Link><Link href="/gestion-financiere/bilans"><FileBarChart2 size={17} /> Publier ou consulter un bilan <ArrowRight size={15} /></Link></div>
-    <p className="finance-dashboard-footnote">{memberCount ?? 0} membres actifs enregistrés. Aucune opération publiée ne peut être supprimée : toute correction doit être enregistrée comme une nouvelle écriture.</p>
+    <p className="finance-dashboard-footnote">{memberCount ?? 0} membres actifs enregistrés. Les corrections et suppressions d’opérations publiées sont tracées et soumises aux règles des bilans et des paiements de cotisation.</p>
   </>;
 }
