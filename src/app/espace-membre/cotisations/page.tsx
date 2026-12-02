@@ -49,7 +49,7 @@ type Due = {
   contribution_allocations: Allocation[] | null;
 };
 type DueView = Due & { plan: Plan | null; expected: number; paid: number; remaining: number; status: DueStatus };
-type DueStatus = "paid" | "partial" | "unpaid" | "not_concerned";
+type DueStatus = "paid_early" | "overdue" | "paid" | "partial" | "unpaid" | "not_concerned";
 type PaymentHistory = Payment & { allocations: { date: string; plan: string; amount: number }[] };
 
 const monthFormatter = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -61,10 +61,12 @@ function one<T>(value: MaybeOne<T>): T | null {
 }
 
 function statusLabel(status: DueStatus) {
+  if (status === "paid_early") return "Payé en avance";
+  if (status === "overdue") return "En retard";
   if (status === "paid") return "Payé";
   if (status === "partial") return "Partiellement payé";
   if (status === "not_concerned") return "Non concerné";
-  return "Impayé";
+  return "Non payé";
 }
 
 function statusClass(status: DueStatus) {
@@ -105,6 +107,12 @@ export default async function MyContributionsPage() {
     if (chunk.length < pageSize) break;
   }
 
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   const dues: DueView[] = allDues.map((due) => {
     const allocations = due.contribution_allocations ?? [];
     const paid = due.is_not_concerned
@@ -112,11 +120,15 @@ export default async function MyContributionsPage() {
       : allocations.reduce((sum, allocation) => sum + Number(allocation.amount_inr ?? 0), 0);
     const expected = due.is_not_concerned ? 0 : Number(due.amount_due_inr ?? 0);
     const remaining = Math.max(0, expected - paid);
+    const early = allocations.reduce((sum, allocation) => {
+      const payment = one(allocation.contribution_payments);
+      return payment && dateKey(payment.paid_on) < dateKey(due.due_on) ? sum + Number(allocation.amount_inr ?? 0) : sum;
+    }, 0);
     const status: DueStatus = due.is_not_concerned
       ? "not_concerned"
       : remaining === 0
-        ? "paid"
-        : paid > 0
+        ? early >= expected ? "paid_early" : "paid"
+        : dateKey(due.due_on) <= today ? "overdue" : paid > 0
           ? "partial"
           : "unpaid";
     return { ...due, plan: one(due.contribution_plans), expected, paid, remaining, status };
@@ -131,12 +143,6 @@ export default async function MyContributionsPage() {
     plans.set(key, group);
   }
 
-  const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
   const arrearsByPlan = [...plans.entries()].flatMap(([planId, group]) => {
     const overdueDues = group.dues.filter((due) => !due.is_not_concerned && dateKey(due.due_on) <= today && due.remaining > 0);
     if (!overdueDues.length) return [];
@@ -153,15 +159,14 @@ export default async function MyContributionsPage() {
     }];
   }).sort((a, b) => a.oldestDueOn.localeCompare(b.oldestDueOn));
   const overdueTotal = arrearsByPlan.reduce((sum, arrears) => sum + arrears.remaining, 0);
-  const overdueDueCount = arrearsByPlan.reduce((sum, arrears) => sum + arrears.dueCount, 0);
 
   const summary = dues.reduce((totals, due) => {
     totals.expected += due.expected;
     totals.paid += due.paid;
     totals.remaining += due.remaining;
-    if (due.status === "paid") totals.paidCount += 1;
+    if (due.status === "paid" || due.status === "paid_early") totals.paidCount += 1;
     else if (due.status === "partial") totals.partial += 1;
-    else if (due.status === "unpaid") totals.unpaid += 1;
+    else if (due.status === "unpaid" || due.status === "overdue") totals.unpaid += 1;
     else totals.not_concerned += 1;
     return totals;
   }, { expected: 0, paid: 0, remaining: 0, paidCount: 0, partial: 0, unpaid: 0, not_concerned: 0 } as {

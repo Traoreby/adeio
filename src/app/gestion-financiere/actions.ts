@@ -382,6 +382,7 @@ export async function recordContributionPaymentAction(formData: FormData) {
   const path = "/gestion-financiere/cotisations";
   const { supabase } = await requireFinanceUser(path);
   const parsed = z.object({
+    planId: z.string().uuid().optional(),
     memberId: z.string().uuid(),
     paidOn: z.string().date(),
     amountInr: z.number().int().positive().max(1_000_000_000_000),
@@ -390,6 +391,7 @@ export async function recordContributionPaymentAction(formData: FormData) {
     allocations: z.array(z.object({ due_id: z.string().uuid(), amount_inr: z.number().int().positive().max(1_000_000_000_000) })).min(1).max(12),
     note: z.string().max(500),
   }).safeParse({
+    planId: value(formData, "plan_id") || undefined,
     memberId: value(formData, "member_id"),
     paidOn: value(formData, "paid_on"),
     amountInr: toAmount(value(formData, "amount_inr")),
@@ -400,26 +402,29 @@ export async function recordContributionPaymentAction(formData: FormData) {
   });
   if (!parsed.success) redirect(`${path}?erreur=paiement-invalide`);
   if (parsed.data.allocations.reduce((sum, item) => sum + item.amount_inr, 0) !== parsed.data.amountInr) redirect(`${path}?erreur=repartition-invalide`);
-  const { data: activeFinancialYear, error: financialYearError } = await supabase.from("financial_years").select("year").eq("year", parsed.data.financialYear).eq("is_active", true).maybeSingle();
-  if (financialYearError || !activeFinancialYear) redirect(`${path}?annee=${parsed.data.financialYear}&erreur=annee-financiere-inactive`);
-  const { data, error } = await supabase.rpc("record_contribution_payment_manual", {
+  if (!parsed.data.planId) {
+    const { data: activeFinancialYear, error: financialYearError } = await supabase.from("financial_years").select("year").eq("year", parsed.data.financialYear).eq("is_active", true).maybeSingle();
+    if (financialYearError || !activeFinancialYear) redirect(`${path}?annee=${parsed.data.financialYear}&erreur=annee-financiere-inactive`);
+  }
+  const { data, error } = await supabase.rpc(parsed.data.planId ? "record_contribution_plan_payment_manual" : "record_contribution_payment_manual", {
     p_member_id: parsed.data.memberId,
     p_paid_on: parsed.data.paidOn,
     p_amount_inr: parsed.data.amountInr,
     p_payment_method: parsed.data.method,
-    p_financial_year: parsed.data.financialYear,
+    ...(parsed.data.planId ? { p_plan_id: parsed.data.planId } : { p_financial_year: parsed.data.financialYear }),
     p_allocations: parsed.data.allocations,
     p_note: parsed.data.note || null,
   });
   if (error) {
-    const errorKey = error.code === "23514" && error.message.includes("compte archivé") ? "recouvrement-archive-invalide"
+    const errorKey = error.code === "22023" && error.message.includes("année financière") ? "annee-financiere-inactive"
+      : error.code === "23514" && error.message.includes("compte archivé") ? "recouvrement-archive-invalide"
       : error.code === "23514" ? "repartition-invalide"
       : error.code === "42501" ? "paiement-acces-refuse"
         : error.code === "P0002" ? "paiement-membre-introuvable"
           : error.code === "22023" ? "paiement-donnees-invalides"
             : error.code === "42703" ? "paiement-erreur-base"
               : "paiement-impossible";
-    redirect(`${path}?annee=${parsed.data.financialYear}&membre=${parsed.data.memberId}&erreur=${errorKey}`);
+    redirect(`${path}?annee=${parsed.data.financialYear}${parsed.data.planId ? `&plan=${parsed.data.planId}` : ""}&membre=${parsed.data.memberId}&erreur=${errorKey}`);
   }
   const reference = data?.[0]?.payment_reference;
   revalidatePath("/gestion-financiere");

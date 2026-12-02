@@ -16,7 +16,13 @@ export async function GET(request: NextRequest) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(memberId) || !Number.isInteger(year) || year < 1900 || year > 2200) {
     return NextResponse.json({ error: "Le membre ou l’année sélectionnée est invalide." }, { status: 400 });
   }
-  const { data: months, error } = await supabase.rpc("get_contribution_month_breakdown", { p_member_id: memberId, p_year: year });
+  const planId = request.nextUrl.searchParams.get("plan_id");
+  if (planId !== null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(planId)) {
+    return NextResponse.json({ error: "Le plan sélectionné est invalide." }, { status: 400 });
+  }
+  const { data: months, error } = planId
+    ? await supabase.rpc("get_finance_plan_due_details", { p_member_id: memberId, p_plan_id: planId })
+    : await supabase.rpc("get_contribution_month_breakdown", { p_member_id: memberId, p_year: year });
   if (error) return NextResponse.json({ error: "Les soldes mensuels n’ont pas pu être consultés." }, { status: 500 });
   return NextResponse.json({ months: months ?? [] }, { headers: { "cache-control": "private, no-store" } });
 }

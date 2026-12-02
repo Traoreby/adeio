@@ -10,7 +10,7 @@ import { ContributionPlanControls } from "@/components/contribution-plan-control
 import { FinanceSubmitButton } from "@/components/finance-submit-button";
 import { PaginationLinks } from "@/components/pagination-links";
 
-type Props = { searchParams: Promise<{ statut?: string; erreur?: string; page?: string; annee?: string; situation?: string; q?: string; membre?: string }> };
+type Props = { searchParams: Promise<{ plan?: string; statut?: string; erreur?: string; page?: string; annee?: string; situation?: string; q?: string; membre?: string }> };
 type MemberOption = { id: string; member_number: string; first_name: string; last_name: string; member_status: "active" | "archived" };
 type LedgerMember = { member_id: string; member_number: string; first_name: string; last_name: string; sex: string | null; initial_claim_inr: number; total_paid_inr: number; remaining_inr: number; treasurer_comment: string | null; payment_status: "up_to_date" | "partial" | "overdue"; total_count: number };
 
@@ -29,10 +29,11 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
   const pageSize = 50;
   const validStatus = ["up_to_date", "partial", "overdue"].includes(params.situation ?? "") ? params.situation! : null;
   const search = params.q?.trim().slice(0, 80) ?? "";
+  const planFilter = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.plan ?? "") ? params.plan : undefined;
   const [{ data: plans }, { data: terms }, { data: members, error: recoveryMembersError }, { data: ledger }, { data: totalsRows }, { data: monthTotalsRows }, { data: tariffChanges }] = await Promise.all([
     supabase.from("contribution_plans").select("id,name,amount_inr,starts_on,ends_on,is_active,status,executive_term_id,first_due_period_start").eq("currency_code", "INR").order("starts_on", { ascending: false }).limit(50),
     supabase.from("executive_terms").select("id,title,starts_on,ends_on,is_current").not("ends_on", "is", null).order("starts_on", { ascending: false }).limit(50),
-    supabase.rpc("get_finance_recovery_members", { p_year: year, p_member_id: null }),
+    planFilter ? supabase.rpc("get_finance_plan_payment_members", { p_plan_id: planFilter, p_member_id: null }) : supabase.rpc("get_finance_recovery_members", { p_year: year, p_member_id: null }),
     supabase.rpc("get_contribution_year_summary", { p_year: year, p_search: search || null, p_status: validStatus, p_limit: pageSize, p_offset: (page - 1) * pageSize }),
     supabase.rpc("get_contribution_year_totals", { p_year: year }),
     supabase.rpc("get_contribution_month_status_totals", { p_year: year }),
@@ -137,7 +138,7 @@ export default async function FinanceContributionsPage({ searchParams }: Props) 
     </div>
 
     <div className="contribution-toolbox">
-      <details className="admin-card contribution-tool" open={Boolean(params.membre)}><summary><CirclePlus size={19} /> Enregistrer un paiement</summary><p>Choisissez les mois et répartissez vous-même le montant reçu. Les membres archivés apparaissent uniquement s’ils ont une échéance échue avec un solde restant.</p>{financialYearsError ? <div className="admin-empty">Impossible d’ouvrir le formulaire tant que le référentiel des années financières n’est pas disponible.</div> : recoveryMembersError ? <div role="alert" className="form-error">La liste des membres à recouvrer n’a pas pu être chargée. Vérifiez que la migration locale des fonctions de recouvrement est appliquée à la base de test.</div> : eligibleMembers.length ? <ContributionPaymentForm members={eligibleMembers} financialYears={financialYears} initialYear={year} initialMemberId={eligibleMembers.some((member) => member.id === params.membre) ? params.membre : ""} /> : <div className="admin-empty">Aucun membre ne possède d’échéance INR avec un solde à recouvrer pour cette année.</div>}</details>
+      <details className="admin-card contribution-tool" open={Boolean(params.membre || planFilter)}><summary><CirclePlus size={19} /> Enregistrer un paiement</summary><p>Choisissez les échéances échues ou futures et répartissez vous-même le montant reçu. Les membres archivés apparaissent uniquement s’ils ont une échéance échue avec un solde restant.</p><nav aria-label="Périmètre des paiements"><Link href={`?annee=${year}`}>Par année financière</Link>{(plans ?? []).map(plan => <p key={plan.id}><Link aria-current={plan.id === planFilter ? "page" : undefined} href={`?annee=${year}&plan=${plan.id}`}>{plan.name} — mandat entier</Link></p>)}</nav>{!planFilter && financialYearsError ? <div className="admin-empty">Impossible d’ouvrir le formulaire tant que le référentiel des années financières n’est pas disponible.</div> : recoveryMembersError ? <div role="alert" className="form-error">La liste des membres à recouvrer n’a pas pu être chargée. Vérifiez que la migration locale des fonctions de recouvrement est appliquée à la base de test.</div> : eligibleMembers.length ? <ContributionPaymentForm key={planFilter ?? year} planId={planFilter} members={eligibleMembers} financialYears={financialYears} initialYear={year} initialMemberId={eligibleMembers.some((member) => member.id === params.membre) ? params.membre : ""} /> : <div className="admin-empty">Aucun membre ne possède d’échéance INR avec un solde pouvant être encaissé dans cette sélection.</div>}</details>
       <details className="admin-card contribution-tool"><summary><RefreshCw size={19} /> Plans et échéances</summary><p>Un mandat du Bureau exécutif correspond à un plan unique couvrant ses douze mois. Les nouveaux membres éligibles sont rattachés automatiquement.</p>
         {canManagePlans && <div className="contribution-plan-create"><h3>Créer un plan pour un mandat</h3><ContributionPlanForm terms={(terms ?? []).filter((term) => term.ends_on >= localToday && !(plans ?? []).some((plan) => plan.executive_term_id === term.id))} /></div>}
         {planCards.length ? <div className="admin-list">{await Promise.all(planCards)}</div> : <div className="admin-empty">Aucun plan. Créez-en un pour le mandat concerné.</div>}

@@ -5,12 +5,14 @@ import { recordContributionPaymentAction, setContributionDueConcernStatusAction 
 import { FinanceSubmitButton } from "@/components/finance-submit-button";
 
 type MemberOption = { id: string; member_number: string; first_name: string; last_name: string; member_status: "active" | "archived" };
-type DueMonth = { due_id: string | null; month_number: number; month_due_inr: number; month_paid_inr: number; month_remaining_inr: number; payment_status: string };
-type Props = { members: MemberOption[]; financialYears: number[]; initialYear: number; initialMemberId?: string };
+type DueMonth = { period_start?: string; due_id: string | null; month_number: number; month_due_inr: number; month_paid_inr: number; month_remaining_inr: number; payment_status: string };
+type Props = { planId?: string; members: MemberOption[]; financialYears: number[]; initialYear: number; initialMemberId?: string };
+
+const statusLabels: Record<string, string> = { paid: "Payé", paid_early: "Payé en avance", partial: "Partiellement payé", unpaid: "Non payé", overdue: "En retard", not_generated: "Non généré" };
 
 const monthNames = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 
-export function ContributionPaymentForm({ members, financialYears, initialYear, initialMemberId = "" }: Props) {
+export function ContributionPaymentForm({ planId, members, financialYears, initialYear, initialMemberId = "" }: Props) {
   const [memberId, setMemberId] = useState(initialMemberId);
   const [year, setYear] = useState(String(initialYear));
   const [months, setMonths] = useState<DueMonth[]>([]);
@@ -36,7 +38,7 @@ export function ContributionPaymentForm({ members, financialYears, initialYear, 
   useEffect(() => {
     if (!requestKey) return;
     const controller = new AbortController();
-    fetch(`/api/finances/contributions?member_id=${encodeURIComponent(memberId)}&year=${encodeURIComponent(year)}`, { signal: controller.signal, cache: "no-store" })
+    fetch(`/api/finances/contributions?member_id=${encodeURIComponent(memberId)}&year=${encodeURIComponent(year)}${planId ? `&plan_id=${encodeURIComponent(planId)}` : ""}`, { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
         const result = await response.json() as { months?: DueMonth[]; error?: string };
         if (!response.ok) throw new Error(result.error ?? "Le détail des mois n’a pas pu être chargé.");
@@ -51,7 +53,7 @@ export function ContributionPaymentForm({ members, financialYears, initialYear, 
         setLoadedKey(requestKey);
       });
     return () => controller.abort();
-  }, [memberId, requestKey, year, reloadVersion]);
+  }, [memberId, requestKey, year, reloadVersion, planId]);
 
   const allocations = Object.entries(selected).filter(([, amount]) => Number(amount) > 0).map(([dueId, amount]) => ({ due_id: dueId, amount_inr: Number(amount) }));
   const allocationJson = JSON.stringify(allocations);
@@ -117,9 +119,10 @@ export function ContributionPaymentForm({ members, financialYears, initialYear, 
     const hidden = event.currentTarget.querySelector<HTMLInputElement>('input[name="allocations_json"]');
     if (hidden) hidden.value = allocationJson;
   }}>
+    {planId && <input type="hidden" name="plan_id" value={planId} />}
     <input type="hidden" name="allocations_json" value={allocationJson} readOnly />
     <div><label htmlFor="payment-member">Membre avec un solde à recouvrer</label><select id="payment-member" name="member_id" required value={memberId} onChange={(event) => { setMemberId(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="">Choisir un membre</option>{members.map((member) => <option value={member.id} key={member.id}>{member.member_number} · {member.first_name} {member.last_name} · {member.member_status === "archived" ? "Archivé" : "Actif"}</option>)}</select>{selectedMemberIsArchived && <p className="admin-form-note">Ce membre reste archivé. Seuls ses soldes d’échéances historiques échus peuvent être encaissés ; son compte et son statut ne seront pas modifiés.</p>}</div>
-    <div className="admin-form-grid"><div><label htmlFor="payment-financial-year">Année financière</label><select id="payment-financial-year" name="financial_year" required disabled={!financialYears.length} value={financialYears.includes(Number(year)) ? year : ""} onChange={(event) => { setYear(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="" disabled>{financialYears.length ? "Choisir une année" : "Aucune année active"}</option>{financialYears.map((financialYear) => <option key={financialYear} value={financialYear}>{financialYear}</option>)}</select></div><div><label htmlFor="payment-date">Date du paiement</label><input id="payment-date" name="paid_on" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /></div></div>
+    <div className="admin-form-grid">{planId ? <div><input type="hidden" name="financial_year" value={year} /><p>Échéances du mandat entier</p></div> : <div><label htmlFor="payment-financial-year">Année financière</label><select id="payment-financial-year" name="financial_year" required disabled={!financialYears.length} value={financialYears.includes(Number(year)) ? year : ""} onChange={(event) => { setYear(event.target.value); setSelected({}); setAmountReceived(""); setLoadedKey(""); setValidationError(""); setConcernStatusMonth(null); setConcernReason(""); setConcernFeedback(""); }}><option value="" disabled>{financialYears.length ? "Choisir une année" : "Aucune année active"}</option>{financialYears.map((financialYear) => <option key={financialYear} value={financialYear}>{financialYear}</option>)}</select></div>}<div><label htmlFor="payment-date">Date du paiement</label><input id="payment-date" name="paid_on" type="date" required value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /></div></div>
     <div className="admin-form-grid"><div><label htmlFor="payment-method">Mode de paiement</label><select id="payment-method" name="payment_method" required defaultValue="cash"><option value="cash">Espèces</option><option value="online">Online</option></select></div><div><label htmlFor="payment-amount">Montant total reçu (INR)</label><input id="payment-amount" name="amount_inr" type="number" min="1" max="1000000000000" step="1" required value={amountReceived} onChange={(event) => { setAmountReceived(event.target.value); setValidationError(""); }} placeholder="Ex. 1200" /></div></div>
     <fieldset className="contribution-month-picker"><legend>Mois concernés et répartition (INR)</legend>
       {loading && <p role="status">Chargement des soldes mensuels…</p>}
@@ -128,13 +131,13 @@ export function ContributionPaymentForm({ members, financialYears, initialYear, 
         const checked = Boolean(month.due_id && Object.hasOwn(selected, month.due_id));
         const isNotConcerned = month.payment_status === "not_concerned";
         const isNotDue = selectedMemberIsArchived && month.payment_status === "not_due";
-        const hasPayment = month.payment_status === "partial" || month.payment_status === "paid";
+        const hasPayment = month.month_paid_inr > 0;
         const changingStatus = concernStatusMonth === month.month_number;
         return <div className="contribution-month-row" key={month.month_number}>
-          <label><input type="checkbox" disabled={!month.due_id || isNotConcerned || isNotDue || month.month_remaining_inr <= 0} checked={checked} onChange={(event) => toggleMonth(month, event.target.checked)} /> <span>{monthNames[month.month_number - 1]}{isNotConcerned ? " · Non concerné" : isNotDue ? " · Pas encore échu" : ""}</span></label>
+          <label><input type="checkbox" disabled={!month.due_id || isNotConcerned || isNotDue || month.month_remaining_inr <= 0} checked={checked} onChange={(event) => toggleMonth(month, event.target.checked)} /> <span>{monthNames[month.month_number - 1]}{month.period_start ? ` ${month.period_start.slice(0, 4)}` : ""}{isNotConcerned ? " · Non concerné" : isNotDue ? " · Pas encore échu" : statusLabels[month.payment_status] ? ` · ${statusLabels[month.payment_status]}` : ""}</span></label>
           <span>{isNotConcerned ? "Non concerné · 0 ₹ dû" : isNotDue ? "Échéance pas encore arrivée · non sélectionnable" : `Dû ${month.month_due_inr.toLocaleString("en-IN")} · payé ${month.month_paid_inr.toLocaleString("en-IN")} · reste ${month.month_remaining_inr.toLocaleString("en-IN")} ₹`}</span>
           <input aria-label={`Montant affecté à ${monthNames[month.month_number - 1]}`} type="number" min="1" max={month.month_remaining_inr} step="1" disabled={!checked || isNotConcerned || isNotDue} value={checked ? selected[month.due_id!] : ""} onChange={(event) => changeAllocation(month, event.target.value)} />
-          {!selectedMemberIsArchived && month.due_id && (hasPayment || month.payment_status === "unpaid" || isNotConcerned) && <div className="contribution-exemption-control">
+          {!selectedMemberIsArchived && month.due_id && (hasPayment || ["unpaid", "overdue"].includes(month.payment_status) || isNotConcerned) && <div className="contribution-exemption-control">
             {hasPayment ? <small>Un mois avec un paiement ne peut pas être marqué non concerné.</small> : <>
               <button type="button" className="text-link contribution-status-button" disabled={isConcernPending} onClick={() => { setConcernStatusMonth(changingStatus ? null : month.month_number); setConcernReason(""); setConcernFeedback(""); setConcernFeedbackError(false); }}>
                 {isNotConcerned ? "Rétablir le mois" : "Marquer non concerné"}
@@ -148,6 +151,7 @@ export function ContributionPaymentForm({ members, financialYears, initialYear, 
       {memberId && !loading && !visibleLoadError && months.every((month) => !month.due_id) && <p>Aucune échéance INR n’a été générée pour cette année. Générez d’abord les mois depuis le plan de cotisation.</p>}
     </fieldset>
     {concernFeedback && <p role={concernFeedbackError ? "alert" : "status"} className={concernFeedbackError ? "form-error" : "form-success"}>{concernFeedback}</p>}
+    <p className="contribution-allocation-total">Solde des périodes sélectionnées : <strong>{months.reduce((total, month) => total + (month.due_id && Object.hasOwn(selected, month.due_id) ? month.month_remaining_inr : 0), 0).toLocaleString("en-IN")} ₹</strong></p>
     <p className="contribution-allocation-total">Total réparti : <strong>{allocatedTotal.toLocaleString("en-IN")} ₹</strong></p>
     <div><label htmlFor="payment-note">Commentaire (facultatif)</label><textarea id="payment-note" name="note" maxLength={500} /></div>
     {validationError && <p role="alert" className="form-error">{validationError}</p>}
